@@ -224,6 +224,87 @@ _StaticAdmittancePerturbationConfig = Annotated[
 ]
 
 
+class _ShuntBankConfig(_ConfigModel):
+    """Discrete steps of one switchable shunt bank."""
+
+    bus: int
+    bs_steps_mvar: Annotated[list[float], Field(min_length=1)]
+    gs_steps_mw: Optional[Annotated[list[float], Field(min_length=1)]] = None
+
+    @model_validator(mode="after")
+    def validate_step_counts(self) -> "_ShuntBankConfig":
+        """Require one GS value per BS step when GS steps are given."""
+        if self.gs_steps_mw is not None and len(self.gs_steps_mw) != len(
+            self.bs_steps_mvar,
+        ):
+            raise ValueError(
+                "gs_steps_mw must have as many steps as bs_steps_mvar",
+            )
+        return self
+
+
+class _ShuntPerturbationConfig(_ConfigModel):
+    """Optional fields shared by shunt perturbations."""
+
+    sampling: Optional[Literal["uniform", "listed"]] = None
+    n_shunt_variants: Optional[_PositiveInt] = None
+    shunts: Optional[Annotated[list[_ShuntBankConfig], Field(min_length=1)]] = None
+    configurations: Optional[
+        Annotated[list[list[Annotated[int, Field(ge=0)]]], Field(min_length=1)]
+    ] = None
+
+
+class _DiscreteShuntStepsConfig(_ShuntPerturbationConfig):
+    """Configuration for discrete shunt step perturbations."""
+
+    type: Literal["discrete_steps"]
+    sampling: Literal["uniform", "listed"]
+    shunts: Annotated[list[_ShuntBankConfig], Field(min_length=1)]
+
+    @model_validator(mode="after")
+    def validate_sampling(self) -> "_DiscreteShuntStepsConfig":
+        """Check the sampling arguments and the listed configurations."""
+        buses = [shunt.bus for shunt in self.shunts]
+        if len(set(buses)) != len(buses):
+            raise ValueError("every shunt bus must be listed only once")
+        if self.sampling == "uniform":
+            if self.n_shunt_variants is None:
+                raise ValueError("n_shunt_variants is required with uniform sampling")
+            if self.configurations is not None:
+                raise ValueError("configurations is only used with listed sampling")
+            return self
+        if self.n_shunt_variants is not None:
+            raise ValueError("n_shunt_variants is only used with uniform sampling")
+        if self.configurations is None:
+            raise ValueError("configurations is required with listed sampling")
+        for configuration in self.configurations:
+            if len(configuration) != len(self.shunts):
+                raise ValueError(
+                    "every configuration must give one step index per shunt bank",
+                )
+            for step, shunt in zip(configuration, self.shunts):
+                if step >= len(shunt.bs_steps_mvar):
+                    raise ValueError(
+                        f"step index {step} out of range for shunt bus {shunt.bus}",
+                    )
+        return self
+
+
+class _NoShuntPerturbationConfig(_ShuntPerturbationConfig):
+    """Configuration that disables shunt perturbations."""
+
+    type: Literal["none"]
+
+
+_StaticShuntPerturbationConfig = Annotated[
+    Union[
+        _DiscreteShuntStepsConfig,
+        _NoShuntPerturbationConfig,
+    ],
+    Field(discriminator="type"),
+]
+
+
 class CoinHSLConfig(_ConfigModel):
     """Optional CoinHSL linear solver configuration for Ipopt.
 
@@ -308,6 +389,7 @@ class _StaticGenerationConfig(_ConfigModel):
     topology_perturbation: _StaticTopologyConfig
     generation_perturbation: _StaticGenerationPerturbationConfig
     admittance_perturbation: _StaticAdmittancePerturbationConfig
+    shunt_perturbation: Optional[_StaticShuntPerturbationConfig] = None
     settings: _StaticSettingsConfig
 
 
@@ -386,6 +468,32 @@ class _PfBackendCapabilityRule:
         )
 
 
+class _ShuntSolverRule:
+    """Reject shunt perturbations with a PF solver that would ignore them."""
+
+    def check(self, config: _StaticGenerationConfig) -> tuple[_ConfigIssue, ...]:
+        """Report a shunt perturbation solved by PowSyBl in PF mode."""
+        shunt = config.shunt_perturbation
+        if (
+            shunt is None
+            or shunt.type == "none"
+            or config.settings.mode != "pf"
+            or config.settings.pf_solver != "powsybl"
+        ):
+            return ()
+        return (
+            _ConfigIssue(
+                location="configuration",
+                message=(
+                    "shunt_perturbation is not supported with "
+                    "settings.pf_solver='powsybl': the PowSyBl network is not "
+                    "updated with the perturbed shunts; use powermodel or "
+                    "lightsim2grid"
+                ),
+            ),
+        )
+
+
 @dataclass(frozen=True)
 class _DerivedSeedRule:
     """Keep every possible distributed seed in NumPy's supported range."""
@@ -414,6 +522,7 @@ class _DerivedSeedRule:
 
 _STATIC_CONFIG_RULES: tuple[_StaticConfigRule, ...] = (
     _PfBackendCapabilityRule(),
+    _ShuntSolverRule(),
     _DerivedSeedRule(),
 )
 
@@ -434,6 +543,7 @@ _DISCRIMINATOR_VALUES = {
     "cost_permutation",
     "cost_perturbation",
     "random_perturbation",
+    "discrete_steps",
 }
 
 

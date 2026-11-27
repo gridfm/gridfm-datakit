@@ -39,6 +39,15 @@ admittance_perturbation:
   # WARNING: the following parameter is only used if type is "random_perturbation"
   sigma: 0.2 # Size of range used for sampling scaling factor
 
+# Optional: switch capacitor/reactor banks between discrete steps (see docs/manual/shunt_perturbations.md)
+# shunt_perturbation:
+#   type: "discrete_steps" # options: discrete_steps, none
+#   sampling: "uniform" # options: uniform, listed
+#   n_shunt_variants: 2 # uniform only; listed takes a `configurations` table instead
+#   shunts:
+#     - bus: 9
+#       bs_steps_mvar: [0.0, 10.0, 19.0]
+
 settings:
   num_processes: 16 # Number of parallel processes to use
   process_backend: "process_pool_executor" # Options: process_pool_executor, multiprocessing_pool

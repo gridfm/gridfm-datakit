@@ -4,7 +4,7 @@ from gridfm_datakit.perturbations.load_perturbation import (
     LoadScenariosFromAggProfile,
     Powergraph,
 )
-from typing import Dict, Any
+from typing import Dict, Any, Optional
 import warnings
 from gridfm_datakit.network import Network
 from gridfm_datakit.perturbations.topology_perturbation import (
@@ -23,6 +23,11 @@ from gridfm_datakit.perturbations.admittance_perturbation import (
     PerturbAdmittanceGenerator,
     NoAdmittancePerturbationGenerator,
     AdmittanceGenerator,
+)
+from gridfm_datakit.perturbations.shunt_perturbation import (
+    DiscreteShuntStepGenerator,
+    NoShuntPerturbationGenerator,
+    ShuntGenerator,
 )
 
 
@@ -359,6 +364,57 @@ def initialize_admittance_generator(
     if unused_args:
         warnings.warn(
             f'The following arguments are not used by the admittance generator "{args.type}": {unused_args}',
+            UserWarning,
+        )
+
+    return generator
+
+
+def initialize_shunt_generator(
+    args: Optional[NestedNamespace],
+    base_net: Network,
+) -> ShuntGenerator:
+    """Initialize the shunt generator based on the given arguments.
+
+    Args:
+        args: The ``shunt_perturbation`` section of the configuration, or None
+            when the configuration has none (no shunt perturbation).
+        base_net: Base network to use.
+
+    Returns:
+        ShuntGenerator: The initialized shunt generator.
+
+    Raises:
+        ValueError: If the generator type is unknown.
+    """
+    if args is None:
+        return NoShuntPerturbationGenerator()
+
+    if args.type == "discrete_steps":
+        used_args = {
+            "sampling": args.sampling,
+            "shunts": args.shunts,
+            "n_shunt_variants": getattr(args, "n_shunt_variants", None),
+            "configurations": getattr(args, "configurations", None),
+        }
+        generator = DiscreteShuntStepGenerator(base_net, **used_args)
+
+    elif args.type == "none":
+        generator = NoShuntPerturbationGenerator()
+        used_args = {}
+
+    else:
+        raise ValueError(f"Unknown generator type: {args.type}")
+
+    # Check for unused arguments
+    unused_args = {
+        key: value
+        for key, value in args.flatten().items()
+        if key not in used_args and key != "type"
+    }
+    if unused_args:
+        warnings.warn(
+            f'The following arguments are not used by the shunt generator "{args.type}": {unused_args}',
             UserWarning,
         )
 

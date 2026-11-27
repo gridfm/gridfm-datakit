@@ -70,6 +70,15 @@ admittance_perturbation:
   # WARNING: the following parameter is only used if type is "random_perturbation"
   sigma: 0.2 # Size of range used for sampling scaling factor
 
+# Optional: switch capacitor/reactor banks between discrete steps (see Shunt Perturbations)
+# shunt_perturbation:
+#   type: "discrete_steps" # options: discrete_steps, none
+#   sampling: "uniform" # options: uniform, listed
+#   n_shunt_variants: 2 # uniform only; listed takes a `configurations` table instead
+#   shunts:
+#     - bus: 9
+#       bs_steps_mvar: [0.0, 10.0, 19.0]
+
 settings:
   num_processes: 10 # Number of parallel processes to use
   data_dir: "./data_out" # Directory to save generated data relative to the project root
