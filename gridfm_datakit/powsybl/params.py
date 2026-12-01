@@ -3,9 +3,18 @@
 from .api import pypowsybl as pp
 
 
-def get_default_lf_params():
+def get_default_lf_params(enforce_q_limits: bool = False):
     """
     Get default load flow parameters for Open Load Flow solver.
+
+    Args:
+        enforce_q_limits: Respect the generators' reactive limits
+            (``settings.enforce_q_limits``). Off, every PV bus is held at its
+            voltage set point like the other PF solvers do, whereas pypowsybl's
+            own default applies the limits. On, a bus switched to PQ is never
+            switched back. Open Load Flow also limits the slack generators;
+            :func:`~gridfm_datakit.powsybl.convert.free_slack_reactive_limits`
+            lifts their limits to match the other solvers.
 
     Returns:
         pp.loadflow.Parameters: Default configuration
@@ -23,9 +32,13 @@ def get_default_lf_params():
     provider_params = {
         "slackBusSelectionMode": "LARGEST_GENERATOR",  # default: MOST_MESHED
     }
+    if enforce_q_limits:
+        # same rule as the other solvers: a bus switched to PQ stays PQ
+        provider_params["reactiveLimitsMaxPqPvSwitch"] = "0"
     return pp.loadflow.Parameters(
         distributed_slack=False,
         read_slack_bus=True,
         write_slack_bus=True,
+        use_reactive_limits=enforce_q_limits,
         provider_parameters=provider_params,
     )

@@ -86,7 +86,7 @@ settings:
   mode: "pf" # Mode of the script; options: pf, opf. pf: power flow data where one or more operating limits – the inequality constraints defined in OPF, e.g., voltage magnitude or branch limits – may be violated. opf: generates datapoints for training OPF solvers, with cost-optimal dispatches that satisfy all operating limits (OPF-feasible)
   include_dc_res: true # If true, also stores the results of dc power flow and dc optimal power flow
   pf_solver: "powermodel" # Engine solving the power flow in pf mode; options: powermodel, powsybl, lightsim2grid (the OPF is always solved by PowerModels). powsybl requires network.reader: powsybl
-  enforce_q_limits: false # pf mode only (powermodel or lightsim2grid): switch a PV bus to PQ when its generators reach a reactive limit (the slack bus is never limited)
+  enforce_q_limits: false # pf mode only: switch a PV bus to PQ when its generators reach a reactive limit (the slack bus is never limited)
   pf_fast: true # Whether to use fast PF solver by default (compute_ac_pf from powermodels.jl); if false, uses Ipopt-based PF. Some networks e.g. case10000_goc do not work with pf_fast: true
   dcpf_fast: true # Whether to use fast DC PF solver (compute_dc_pf from powermodels.jl); if false, uses optimizer-based DC PF
   enable_solver_logs: false # If true, write OPF/PF solver logs to {data_dir}/solver_log; PF fast and DCPF fast ignore logging

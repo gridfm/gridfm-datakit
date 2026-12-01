@@ -237,6 +237,41 @@ def update_powsybl(
     pp_net.per_unit = initial_per_unit_status
 
 
+def free_slack_reactive_limits(
+    pp_net,
+    gfm_net: Network,
+    mapping_p2g: MappingP2G,
+) -> None:
+    """
+    Remove the reactive limits of the generators at the reference bus.
+
+    Open Load Flow limits the slack generators too when reactive limits are
+    used; the other PF solvers let them take whatever reactive power balances
+    the network. Reactive limits are not variant dependent, so this applies to
+    every variant of *pp_net*.
+
+    Parameters
+    ----------
+    pp_net:
+        The pypowsybl network to update (mutated in-place).
+    gfm_net:
+        The gridfm_datakit Network giving the reference bus.
+    mapping_p2g:
+        Pre-computed pypowsybl-to-gridfm index maps.
+    """
+    check_powsybl_available()
+    slack_gens = set(
+        np.flatnonzero(gfm_net.gens[:, GEN_BUS] == gfm_net.ref_bus_idx).tolist(),
+    )
+    ids = [i for i, g in mapping_p2g.gen.items() if int(g) in slack_gens]
+    if ids:
+        pp_net.create_minmax_reactive_limits(
+            id=ids,
+            min_q=[-np.inf] * len(ids),
+            max_q=[np.inf] * len(ids),
+        )
+
+
 def from_powsybl(
     pp_net,
     options: ConversionOptions | None = None,

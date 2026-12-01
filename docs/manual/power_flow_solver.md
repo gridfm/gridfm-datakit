@@ -24,7 +24,7 @@ its generators must give. With `enforce_q_limits: true` the generator reactive l
 ```yaml
 settings:
   mode: "pf"
-  pf_solver: "lightsim2grid" # or powermodel
+  pf_solver: "lightsim2grid" # or powermodel, powsybl
   enforce_q_limits: true
 ```
 
@@ -35,15 +35,19 @@ its voltage would then let it come back. The reference bus is never limited: its
 take whatever reactive power balances the network.
 
 - `lightsim2grid` does it inside the solver (the `ReactiveLimits` outer loop, lightsim2grid
-  1.3 or later). `powermodel` runs the same loop around the PowerModels power flow. Both give
-  the same buses and the same voltages.
+  1.3 or later). `powsybl` does it inside Open Load Flow (`use_reactive_limits`, with
+  `reactiveLimitsMaxPqPvSwitch` set to 0 so a switched bus is not switched back), with the
+  reactive limits of the reference bus generators lifted. `powermodel` runs the same loop
+  around the PowerModels power flow. All three give the same buses, and the same voltages
+  within the tolerance of each solver.
+- With `enforce_q_limits: false` no solver applies the limits. For `powsybl` this means
+  `use_reactive_limits` is turned off, whereas pypowsybl turns it on by default.
 - On a PV bus that stays PV and has several generators, the split of the bus reactive power
   between them depends on the solver.
 - The result is described by the `bus_type_final`, `vg_setpoint` and `q_limited` columns (see
   [Outputs](outputs.md)).
-- It is only available in `mode: pf`, and not with `pf_solver: powsybl`. Some perturbed
-  networks have no solution once the limits are enforced; like any other failed power flow they
-  are logged in `error.log` and skipped.
+- It is only available in `mode: pf`. Some perturbed networks have no solution once the limits
+  are enforced; like any other failed power flow they are logged in `error.log` and skipped.
 
 ## CoinHSL for Ipopt
 

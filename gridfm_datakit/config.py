@@ -359,24 +359,18 @@ class _StaticSettingsConfig(_ConfigModel):
 
     @model_validator(mode="after")
     def validate_q_limits(self) -> "_StaticSettingsConfig":
-        """Reactive limits are enforced by the PF solve, and not by every solver.
+        """Reactive limits are enforced by the PF solve, so only in PF mode.
 
         Returns:
             Settings with a supported Q-limit choice.
 
         Raises:
-            ValueError: If enforce_q_limits is set in OPF mode or with PowSyBl.
+            ValueError: If enforce_q_limits is set in OPF mode.
         """
-        if not self.enforce_q_limits:
-            return self
-        if self.mode != "pf":
+        if self.enforce_q_limits and self.mode != "pf":
             raise ValueError(
                 "settings.enforce_q_limits applies to mode: pf only "
                 "(the OPF already keeps the generators within their limits)",
-            )
-        if self.pf_solver == "powsybl":
-            raise ValueError(
-                "settings.enforce_q_limits is not supported with pf_solver: powsybl",
             )
         return self
 

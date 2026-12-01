@@ -7,8 +7,9 @@ generators would leave their summed ``[QMIN, QMAX]`` range is switched to PQ,
 with its generators fixed at that limit, and the power flow is solved again.
 A switched bus is never switched back. The slack bus is never limited.
 
-lightsim2grid does this natively (see
-:func:`gridfm_datakit.lightsim2grid.convert.to_lightsim2grid`);
+lightsim2grid and PowSyBl (Open Load Flow) do this natively (see
+:func:`gridfm_datakit.lightsim2grid.convert.to_lightsim2grid` and
+:func:`gridfm_datakit.powsybl.get_default_lf_params`);
 :func:`solve_with_q_limits` does it around any other power flow solver.
 
 Limits are checked per bus: all the generators of a switched bus are flagged,
@@ -57,17 +58,18 @@ def q_limit_flags(net: Network, qg: np.ndarray, margin: float) -> np.ndarray:
 
 
 def settle_native_q_limits(net: Network, res: Dict[str, Any]) -> None:
-    """Report a lightsim2grid Q-limited solution like :func:`solve_with_q_limits`.
+    """Report a natively Q-limited solution like :func:`solve_with_q_limits`.
 
-    lightsim2grid switches a bus on the sum of its generators' limits but then
-    shares the bus reactive power by its own rule, which can leave one of the
-    generators beyond its own limit. Each generator of a switched bus is set to
-    its own limit, which keeps the bus total.
+    lightsim2grid and Open Load Flow switch a bus on the sum of its generators'
+    limits but then share the bus reactive power by their own rule, which can
+    leave one of the generators beyond its own limit. Each generator of a
+    switched bus is set to its own limit, which keeps the bus total.
 
     Args:
         net: The network that was solved.
-        res: The ``as_arrays`` result of :func:`gridfm_datakit.lightsim2grid.run_ls_pf`,
-            updated in place, with the flags in ``["solution"]["q_limited"]``.
+        res: A PF result holding dense ``["solution"]["arrays"]`` (see
+            ``_solution_arrays``), updated in place, with the flags in
+            ``["solution"]["q_limited"]``.
     """
     branch_flows, gen_pq, bus_vmva = res["solution"]["arrays"]
     ids = net.idx_gens_in_service

@@ -9,6 +9,7 @@ import pytest
 
 from gridfm_datakit import generate_power_flow_data
 from gridfm_datakit import lightsim2grid as l2g
+from gridfm_datakit import powsybl
 from gridfm_datakit.config import validate_static_config
 from gridfm_datakit.network import load_net_from_file
 from gridfm_datakit.process.process_network import _solution_arrays, pf_post_processing
@@ -37,6 +38,11 @@ pytestmark = pytest.mark.skipif(
 )
 
 _GRID = Path(__file__).parents[1] / "powsybl" / "grids" / "ieee14.m"
+
+needs_powsybl = pytest.mark.skipif(
+    not powsybl.is_powsybl_available(),
+    reason="pypowsybl is not installed. Install with: pip install gridfm-datakit[powsybl]",
+)
 
 
 def _stressed(split_bus: bool = False):
@@ -73,6 +79,52 @@ def _loop(net):
         return (*_solution_arrays(res, work), res["solve_time"])
 
     return solve_with_q_limits(net, solve)
+
+
+def _powsybl(net, enforce_q_limits=True):
+    conv = powsybl.to_powsybl(net)
+    if enforce_q_limits:
+        powsybl.free_slack_reactive_limits(conv.pp_net, net, conv.mapping_p2g)
+    meta = powsybl.pypowsybl.loadflow.run_ac(
+        conv.pp_net,
+        powsybl.get_default_lf_params(enforce_q_limits),
+    )
+    res = powsybl.get_pf_res(conv.pp_net, 0.0, meta, conv.mapping_p2g)
+    res["solution"]["arrays"] = _solution_arrays(res, net)
+    if enforce_q_limits:
+        settle_native_q_limits(net, res)
+    return res
+
+
+@needs_powsybl
+@pytest.mark.parametrize("split_bus", [False, True])
+def test_powsybl_and_generic_loop_agree(split_bus):
+    """Open Load Flow's reactive limits give the point of the generic loop."""
+    net = _stressed(split_bus)
+    pp_res, loop = _powsybl(net), _loop(net)
+    _, gen_pp, v_pp = pp_res["solution"]["arrays"]
+    _, gen_loop, v_loop = loop["solution"]["arrays"]
+    np.testing.assert_array_equal(
+        pp_res["solution"]["q_limited"],
+        loop["solution"]["q_limited"],
+    )
+    # Open Load Flow stops at a looser mismatch than lightsim2grid
+    np.testing.assert_allclose(v_pp, v_loop, atol=1e-4)
+    np.testing.assert_allclose(gen_pp, gen_loop, atol=1e-3)
+
+
+@needs_powsybl
+def test_powsybl_ignores_limits_when_off():
+    """Flag off: Open Load Flow holds the voltages, like the other solvers."""
+    net = _stressed()
+    pp_res = _powsybl(net, enforce_q_limits=False)
+    conv = l2g.to_lightsim2grid(net)
+    ls_res = l2g.run_ls_pf(conv.ls_net, net, conv.mapping_l2g, as_arrays=True)
+    _, gen_pp, v_pp = pp_res["solution"]["arrays"]
+    _, gen_ls, v_ls = ls_res["solution"]["arrays"]
+    np.testing.assert_allclose(v_pp, v_ls, atol=1e-4)
+    np.testing.assert_allclose(gen_pp[:, 1], gen_ls[:, 1], atol=1e-3)
+    assert np.any(gen_pp[1:, 1] * net.baseMVA > net.gens[1:, QMAX] + 1)
 
 
 @pytest.mark.parametrize("split_bus", [False, True])
@@ -140,7 +192,10 @@ def test_without_limits_nothing_changes():
 def test_slack_is_never_limited():
     net = _stressed()
     slack = net.buses[net.gens[:, GEN_BUS].astype(int), BUS_TYPE] == REF
-    for res in (_native(net), _loop(net)):
+    results = [_native(net), _loop(net)]
+    if powsybl.is_powsybl_available():
+        results.append(_powsybl(net))
+    for res in results:
         assert np.all(res["solution"]["q_limited"][slack] == 0)
 
 
@@ -189,16 +244,9 @@ def _config(tmp_path, **settings):
     }
 
 
-@pytest.mark.parametrize(
-    ("settings", "message"),
-    [
-        ({"mode": "opf"}, "mode: pf only"),
-        ({"pf_solver": "powsybl"}, "not supported with pf_solver: powsybl"),
-    ],
-)
-def test_config_rejects_unsupported_combinations(tmp_path, settings, message):
-    config = _config(tmp_path, enforce_q_limits=True, **settings)
-    with pytest.raises(ValueError, match=message):
+def test_config_rejects_limits_in_opf_mode(tmp_path):
+    config = _config(tmp_path, enforce_q_limits=True, mode="opf")
+    with pytest.raises(ValueError, match="mode: pf only"):
         validate_static_config(config)
 
 
@@ -212,6 +260,8 @@ def test_config_default_is_off(tmp_path):
 def _generate(tmp_path, pf_solver):
     out = tmp_path / pf_solver
     config = _config(out, enforce_q_limits=True, pf_solver=pf_solver)
+    if pf_solver == "powsybl":
+        config["network"]["reader"] = "powsybl"
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
         file_paths = generate_power_flow_data(config)
@@ -237,3 +287,13 @@ def test_generate_with_limits_matches_across_solvers(tmp_path):
     pd.testing.assert_series_equal(bus_ls["bus_type_final"], bus_pm["bus_type_final"])
     np.testing.assert_allclose(bus_ls["Vm"], bus_pm["Vm"], atol=1e-6)
     np.testing.assert_allclose(gen_ls["q_mvar"], gen_pm["q_mvar"], atol=1e-3)
+
+
+@needs_powsybl
+def test_generate_with_limits_on_powsybl(tmp_path):
+    """The powsybl path writes Q-limited data that passes the validation."""
+    _, bus, gen = _generate(tmp_path, "powsybl")
+    limited = gen["q_limited"].ne(0)
+    assert limited.any()
+    assert gen.loc[limited, "is_slack_gen"].eq(0).all()
+    assert bus["bus_type_final"].eq(PQ).sum() > bus["PQ"].eq(1).sum()
