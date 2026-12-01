@@ -36,6 +36,7 @@ INT_COLUMNS = {
         "PQ": "int8",
         "PV": "int8",
         "REF": "int8",
+        "bus_type_final": "int8",
     },
     "gen": {
         "load_scenario_idx": "int64",
@@ -43,6 +44,7 @@ INT_COLUMNS = {
         "bus": "int64",
         "in_service": "int8",
         "is_slack_gen": "int8",
+        "q_limited": "int8",
     },
     "branch": {
         "load_scenario_idx": "int64",

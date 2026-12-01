@@ -14,6 +14,8 @@ GEN_COLUMNS = [
     "cp2_eur_per_mw2",
     "in_service",
     "is_slack_gen",
+    "vg_setpoint",
+    "q_limited",
 ]
 
 DC_GEN_COLUMNS = [
@@ -37,6 +39,7 @@ BUS_COLUMNS = [
     "max_vm_pu",
     "GS",
     "BS",
+    "bus_type_final",
 ]
 
 DC_BUS_COLUMNS = ["Va_dc", "Pg_dc"]

@@ -19,9 +19,13 @@ from gridfm_datakit.utils.idx_brch import (
     TAP,
 )
 from gridfm_datakit.utils.idx_bus import BS, BUS_I, BUS_TYPE, GS, PD, QD, REF, VA, VM
-from gridfm_datakit.utils.idx_gen import GEN_BUS, GEN_STATUS, PG, VG
+from gridfm_datakit.utils.idx_gen import GEN_BUS, GEN_STATUS, PG, QMAX, QMIN, VG
 
-from .api import check_lightsim2grid_available, lightsim2grid_network
+from .api import (
+    check_lightsim2grid_available,
+    check_q_limits_available,
+    lightsim2grid_network,
+)
 from .mapping import MappingL2G, build_l2g_maps
 
 logger = logging.getLogger(__name__)
@@ -37,6 +41,7 @@ class ConvertedNetwork:
 
     ls_net: Any  # lightsim2grid.network.LSGrid
     mapping_l2g: MappingL2G
+    enforce_q_limits: bool = False
     # what was last pushed to ls_net (see _snapshot), to push only the differences next time
     state: Dict[str, Any] = field(default_factory=dict, repr=False)
 
@@ -81,7 +86,30 @@ def _log_algorithms(ls_net: Any) -> None:
     )
 
 
-def to_lightsim2grid(net: Network) -> ConvertedNetwork:
+def _enforce_q_limits(ls_net: Any) -> None:
+    """Make the AC power flow switch PV buses to PQ at their generators' Q limits.
+
+    Uses lightsim2grid's outer-loop Newton-Raphson with its ``ReactiveLimits``
+    loop. ``max_pq_pv_switch=0`` keeps a bus PQ once it hit a limit, like the
+    loop of :func:`gridfm_datakit.process.q_limits.solve_with_q_limits`.
+
+    Args:
+        ls_net: The lightsim2grid LSGrid to configure, in place.
+    """
+    from lightsim2grid.algorithm import ReactiveLimits
+
+    available = {algorithm.name for algorithm in ls_net.available_default_algorithms()}
+    ls_net.change_algorithm(
+        "NROuter_KLU" if "NR_KLU" in available else "NROuter_SparseLU",
+    )
+    ls_net.clear_outer_loops()
+    ls_net.add_outer_loop(ReactiveLimits(max_pq_pv_switch=0))
+
+
+def to_lightsim2grid(
+    net: Network,
+    enforce_q_limits: bool = False,
+) -> ConvertedNetwork:
     """Build a lightsim2grid LSGrid from the *current* state of ``net``.
 
     Loads, generator set points, statuses and branch parameters are all read
@@ -91,17 +119,29 @@ def to_lightsim2grid(net: Network) -> ConvertedNetwork:
 
     Args:
         net: The network to convert.
+        enforce_q_limits: Make the AC power flow respect the generators' reactive
+            limits, by switching PV buses to PQ. The slack generators stay
+            unlimited, since lightsim2grid would otherwise limit them too.
 
     Returns:
         The LSGrid, its index maps to ``net`` and a snapshot of what it was built from.
 
     Raises:
-        ImportError: If lightsim2grid is not available.
+        ImportError: If lightsim2grid (or, with ``enforce_q_limits``, its
+            ``ReactiveLimits`` outer loop) is not available.
     """
-    check_lightsim2grid_available()
+    if enforce_q_limits:
+        check_q_limits_available()
+    else:
+        check_lightsim2grid_available()
+    gens = net.gens
+    if enforce_q_limits:
+        gens = gens.copy()
+        slack = _structure(net)[4]
+        gens[slack, QMIN], gens[slack, QMAX] = -np.inf, np.inf
     mpc = {
         "bus": net.buses,
-        "gen": net.gens,
+        "gen": gens,
         "branch": net.branches,
         "baseMVA": float(net.baseMVA),
     }
@@ -110,6 +150,8 @@ def to_lightsim2grid(net: Network) -> ConvertedNetwork:
         warnings.simplefilter("ignore")
         ls_net = lightsim2grid_network.init_from_matpower(mpc)
     _use_klu(ls_net)
+    if enforce_q_limits:
+        _enforce_q_limits(ls_net)
 
     mapping = build_l2g_maps(net)
     assert len(ls_net.get_lines()) == len(mapping.line_rows)
@@ -119,6 +161,7 @@ def to_lightsim2grid(net: Network) -> ConvertedNetwork:
     return ConvertedNetwork(
         ls_net=ls_net,
         mapping_l2g=mapping,
+        enforce_q_limits=enforce_q_limits,
         state=_snapshot(net),
     )
 
@@ -131,7 +174,8 @@ def _structure(net: Network) -> tuple:
 
     Returns:
         Copies of the bus ids and shunts, of the branch ends, taps and shifts, of the
-        generator buses, of which buses have a load, and the in-service slack generators.
+        generator buses, of which buses have a load, the in-service slack generators,
+        and the generator reactive limits.
     """
     bus_type = np.zeros(net.buses.shape[0])
     bus_type[net.buses[:, BUS_I].astype(int)] = net.buses[:, BUS_TYPE]
@@ -145,6 +189,7 @@ def _structure(net: Network) -> tuple:
         net.gens[:, GEN_BUS].copy(),
         ((net.buses[:, PD] != 0) | (net.buses[:, QD] != 0)),  # which buses have a load
         slack,
+        net.gens[:, [QMIN, QMAX]].copy(),
     )
 
 
@@ -189,6 +234,7 @@ def _same_structure(net: Network, state: Dict[str, Any]) -> bool:
 def update_lightsim2grid(
     net: Network,
     converted: Optional[ConvertedNetwork] = None,
+    enforce_q_limits: bool = False,
 ) -> ConvertedNetwork:
     """Return a lightsim2grid model in sync with ``net``.
 
@@ -198,18 +244,24 @@ def update_lightsim2grid(
     and set points, loads), which lets lightsim2grid keep its solver caches.
     It is rebuilt only if something it cannot update changed (topology, taps
     and shifts, shunts, which buses have a load, the slack
-    generators). ``converted`` is modified and returned.
+    generators, reactive limits, ``enforce_q_limits``). ``converted`` is
+    modified and returned.
 
     Args:
         net: The network the LSGrid has to match.
         converted: The result of a previous call, or None to build the LSGrid.
+        enforce_q_limits: See :func:`to_lightsim2grid`.
 
     Returns:
         ``converted`` updated in place, or a new :class:`ConvertedNetwork` if the LSGrid
         had to be built or rebuilt.
     """
-    if converted is None or not _same_structure(net, converted.state):
-        return to_lightsim2grid(net)
+    if (
+        converted is None
+        or converted.enforce_q_limits != enforce_q_limits
+        or not _same_structure(net, converted.state)
+    ):
+        return to_lightsim2grid(net, enforce_q_limits)
 
     _update_in_place(converted.ls_net, net, converted.mapping_l2g, converted.state)
     return converted

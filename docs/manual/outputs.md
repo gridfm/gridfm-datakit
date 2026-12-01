@@ -65,6 +65,7 @@ Bus-level features for each processed scenario. Columns:
 - **max_vm_pu**: Maximum voltage magnitude limit (p.u.)
 - **GS**: Shunt conductance at the bus (p.u. at V = 1.0 p.u.)
 - **BS**: Shunt susceptance at the bus (p.u. at V = 1.0 p.u.)
+- **bus_type_final**: Bus type after the power flow (1 = PQ, 2 = PV, 3 = REF). Equal to the PQ/PV/REF columns, except for a PV bus switched to PQ because its generators hit a reactive limit (`settings.enforce_q_limits`)
 
 If `settings.include_dc_res=True`, also includes DC power flow columns (DC_BUS_COLUMNS):
 - **Va_dc**: DC voltage angle (degrees)
@@ -88,6 +89,8 @@ Generator features per scenario. Columns:
 - **cp2_eur_per_mw2**: Quadratic cost coefficient (EUR/MW²)
 - **in_service**: 1 if generator is in service, else 0
 - **is_slack_gen**: 1 if generator is at the reference bus, else 0
+- **vg_setpoint**: Voltage set point of the generator (p.u.). In `mode: pf` this is the set point given to the power flow; in `mode: opf` it is the solved voltage magnitude at the generator bus
+- **q_limited**: +1 if the generator is held at `max_q_mvar`, -1 if held at `min_q_mvar`, 0 otherwise. Only non-zero with `settings.enforce_q_limits: true`
 
 If `settings.include_dc_res=True`, also includes DC generator column (DC_GEN_COLUMNS):
 - **p_mw_dc**: Active power from DC solution (MW)

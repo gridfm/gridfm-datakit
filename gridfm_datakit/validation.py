@@ -256,6 +256,11 @@ def _run_validation_checks(
     except Exception as e:
         raise AssertionError(f"Generator limits validation failed: {e}")
 
+    try:
+        validate_q_limited_generators(generated_data)
+    except Exception as e:
+        raise AssertionError(f"Q-limited generators validation failed: {e}")
+
     # Run OPF mode Constraints
     if mode == "opf":
         try:
@@ -1203,6 +1208,41 @@ def validate_dc_columns_consistency(generated_data: Dict[str, pd.DataFrame]) -> 
         ),
     )
     print("    DC columns consistency: OK")
+
+
+def validate_q_limited_generators(generated_data: Dict[str, pd.DataFrame]) -> None:
+    """Test that generators flagged ``q_limited`` sit at their limit on a PQ bus.
+
+    A flag of +1 means the generator is held at ``max_q_mvar``, -1 at
+    ``min_q_mvar``, and its bus must then be PQ in ``bus_type_final``.
+    Nothing is flagged unless reactive limits were enforced, so the check is a
+    no-op otherwise.
+    """
+    gen_data = generated_data["gen_data"]
+    flagged = gen_data[gen_data["q_limited"] != 0]
+    print(f"    Q-limited generators: validating {len(flagged)} flagged entries")
+    if flagged.empty:
+        return
+
+    assert (flagged["in_service"] == 1).all(), "Only in-service gens can be flagged"
+    assert (flagged["is_slack_gen"] == 0).all(), "The slack gen cannot be flagged"
+
+    limit = np.where(
+        flagged["q_limited"] > 0,
+        flagged["max_q_mvar"],
+        flagged["min_q_mvar"],
+    )
+    off = np.abs(flagged["q_mvar"].to_numpy() - limit) > 1e-2
+    assert not off.any(), (
+        "Flagged generators should sit at their reactive limit:\n"
+        f"{flagged.loc[off, ['scenario', 'idx', 'bus', 'q_mvar', 'min_q_mvar', 'max_q_mvar', 'q_limited']]}"
+    )
+
+    bus_type = generated_data["bus_data"].set_index(["scenario", "bus"])[
+        "bus_type_final"
+    ]
+    final = bus_type.loc[list(zip(flagged["scenario"], flagged["bus"]))].to_numpy()
+    assert (final == 1).all(), "The bus of a flagged generator should end as PQ"
 
 
 def validate_non_slack_pg_consistency(generated_data: Dict[str, pd.DataFrame]) -> None:

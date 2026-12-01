@@ -24,3 +24,19 @@ def check_lightsim2grid_available() -> None:
             "is required for this functionality. "
             "Install it with: pip install gridfm-datakit[lightsim2grid]",
         )
+
+
+def check_q_limits_available() -> None:
+    """Check that lightsim2grid can enforce generator reactive limits (>= 1.3).
+
+    Raises:
+        ImportError: If lightsim2grid or its ``ReactiveLimits`` outer loop is missing.
+    """
+    check_lightsim2grid_available()
+    try:
+        from lightsim2grid.algorithm import ReactiveLimits  # noqa: F401
+    except ImportError as e:
+        raise ImportError(
+            "settings.enforce_q_limits with pf_solver: lightsim2grid needs "
+            "lightsim2grid >= 1.3 (lightsim2grid.algorithm.ReactiveLimits)",
+        ) from e

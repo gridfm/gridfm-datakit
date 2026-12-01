@@ -23,6 +23,7 @@ from gridfm_datakit.perturbations.admittance_perturbation import AdmittanceGener
 from gridfm_datakit.perturbations.generator_perturbation import GenerationGenerator
 from gridfm_datakit.perturbations.shunt_perturbation import ShuntGenerator
 from gridfm_datakit.perturbations.topology_perturbation import TopologyGenerator
+from gridfm_datakit.process.q_limits import settle_native_q_limits, solve_with_q_limits
 from gridfm_datakit.process.solvers import run_dcopf, run_dcpf, run_opf, run_pf
 from gridfm_datakit.utils.column_names import (
     BRANCH_COLUMNS,
@@ -974,16 +975,24 @@ def pf_post_processing(
     X_bus[:, 14] = net.buses[:, GS] / net.baseMVA
     X_bus[:, 15] = net.buses[:, BS] / net.baseMVA
 
+    # Q limits: the generators fixed at a limit, and the buses that became PQ.
+    # Without enforce_q_limits (and in OPF mode) nothing is flagged.
+    q_limited = res["solution"].get("q_limited")
+    if q_limited is None:
+        q_limited = np.zeros(net.gens.shape[0], dtype=np.int8)
+    X_bus[:, 16] = net.buses[:, BUS_TYPE]
+    X_bus[net.gens[q_limited != 0, GEN_BUS].astype(int), 16] = PQ
+
     if include_dc_res:
         if res_dc is not None:
             va = np.rad2deg(bus_vmva_dc[:, 1])
             # convert to range [-180, 180]
             va = (va + 180) % 360 - 180
-            X_bus[:, 16] = va
-            X_bus[:, 17] = Pg_bus_dc[bus_row_idx]
+            X_bus[:, len(BUS_COLUMNS)] = va
+            X_bus[:, len(BUS_COLUMNS) + 1] = Pg_bus_dc[bus_row_idx]
         else:
-            X_bus[:, 16] = np.nan
-            X_bus[:, 17] = np.nan
+            X_bus[:, len(BUS_COLUMNS)] = np.nan
+            X_bus[:, len(BUS_COLUMNS) + 1] = np.nan
 
     # --- Generator data ---
 
@@ -1028,11 +1037,19 @@ def pf_post_processing(
     slack_gen_idx = np.where(net.gens[:, GEN_BUS] == net.ref_bus_idx)[0]
     X_gen[slack_gen_idx, 13] = 1
 
+    # voltage set point: what the PF held the generator bus at, or for an OPF
+    # the voltage it chose there
+    if res["solution"]["pf"]:
+        X_gen[:, 14] = net.gens[:, VG]
+    else:
+        X_gen[:, 14] = bus_vmva[net.gens[:, GEN_BUS].astype(int), 0]
+    X_gen[:, 15] = q_limited
+
     if include_dc_res:
         if res_dc is not None:
-            X_gen[net.idx_gens_in_service, 14] = pg_gen_dc
+            X_gen[net.idx_gens_in_service, len(GEN_COLUMNS)] = pg_gen_dc
         else:
-            X_gen[net.idx_gens_in_service, 14] = np.nan
+            X_gen[net.idx_gens_in_service, len(GEN_COLUMNS)] = np.nan
 
     # --- Y-bus ---
     # lightsim2grid already built it for its power flow
@@ -1095,6 +1112,7 @@ def process_scenario_pf_mode(
     meta: Optional[Dict] = None,
     scenario_data_index: Optional[int] = None,
     shunt_generator: Optional[ShuntGenerator] = None,
+    enforce_q_limits: bool = False,
 ) -> List[np.ndarray]:
     """Processes a load scenario in PF mode.
 
@@ -1151,6 +1169,10 @@ def process_scenario_pf_mode(
         Generator for shunt perturbations, applied after the OPF to every
         topology variant, with one draw per variant. None (the default)
         leaves the shunts unchanged.
+    enforce_q_limits:
+        Switch PV buses to PQ when their generators reach a reactive limit
+        (see :mod:`gridfm_datakit.process.q_limits`). Not supported with
+        ``pf_solver='powsybl'``.
 
     Returns
     -------
@@ -1210,7 +1232,16 @@ def process_scenario_pf_mode(
         lf_params = powsybl.get_default_lf_params()
 
     if pf_solver == "lightsim2grid":
-        lightsim2grid.check_lightsim2grid_available()
+        if enforce_q_limits:
+            lightsim2grid.check_q_limits_available()
+        else:
+            lightsim2grid.check_lightsim2grid_available()
+    if enforce_q_limits and pf_solver == "powsybl":
+        raise ValueError("enforce_q_limits is not supported with pf_solver='powsybl'")
+
+    def _solve_powermodel(work: Network) -> Tuple[Any, ...]:
+        res = run_pf(work, jl, fast=pf_fast)
+        return (*_solution_arrays(res, work), res["solve_time"])
 
     # to get PF points that can violate some OPF inequality constraints (to train PF solvers that can handle points outside of normal operating limits), we apply the topology perturbation after OPF.
     # The setpoints are then no longer adapted to the new topology, and might lead to e.g. abranch overload or a voltage magnitude violation once we drop an element.
@@ -1227,7 +1258,10 @@ def process_scenario_pf_mode(
                             f"Caught an exception at scenario {scenario_index} when solving dcpf function: {e}\n",
                         )
             try:
-                res = run_pf(perturbation, jl, fast=pf_fast)
+                if enforce_q_limits:
+                    res = solve_with_q_limits(perturbation, _solve_powermodel)
+                else:
+                    res = run_pf(perturbation, jl, fast=pf_fast)
             except Exception as e:
                 with open(error_log_file, "a", encoding="utf-8") as f:
                     f.write(
@@ -1242,6 +1276,7 @@ def process_scenario_pf_mode(
                 converted = lightsim2grid.update_lightsim2grid(
                     perturbation,
                     None if meta is None else meta.get("ls_converted"),
+                    enforce_q_limits,
                 )
                 if meta is not None:
                     meta["ls_converted"] = converted
@@ -1274,6 +1309,8 @@ def process_scenario_pf_mode(
                     converted.mapping_l2g,
                     as_arrays=True,
                 )
+                if enforce_q_limits:
+                    settle_native_q_limits(perturbation, res)
             except Exception as e:
                 with open(error_log_file, "a", encoding="utf-8") as f:
                     f.write(
@@ -1375,6 +1412,7 @@ def _initialize_scenario_worker(
     opf_formulation: str = "polar",
     coinhsl: Optional[Dict[str, Any]] = None,
     shunt_generator: Optional[ShuntGenerator] = None,
+    enforce_q_limits: bool = False,
     progress_queue: Optional[Any] = None,
     scenario_timeout_sec: Optional[float] = None,
     skipped_scenarios: Optional[set[int]] = None,
@@ -1404,6 +1442,7 @@ def _initialize_scenario_worker(
         "meta": meta,
         "opf_formulation": opf_formulation,
         "coinhsl": coinhsl,
+        "enforce_q_limits": enforce_q_limits,
         "progress_queue": progress_queue,
         "scenario_timeout_sec": scenario_timeout_sec,
         "skipped_scenarios": skipped_scenarios,
@@ -1447,6 +1486,7 @@ def _process_scenario_worker(
         scenario_index_offset=scenario_index_offset,
         opf_formulation=_worker_context["opf_formulation"],
         coinhsl=_worker_context["coinhsl"],
+        enforce_q_limits=_worker_context["enforce_q_limits"],
         scenario_timeout_sec=_worker_context["scenario_timeout_sec"],
         skipped_scenarios=_worker_context["skipped_scenarios"],
         shunt_generator=_worker_context["shunt_generator"],
@@ -1483,6 +1523,7 @@ def process_scenario_chunk(
     scenario_index_offset: int = 0,
     opf_formulation: str = "polar",
     coinhsl: Optional[Dict[str, Any]] = None,
+    enforce_q_limits: bool = False,
     scenario_timeout_sec: Optional[float] = None,
     skipped_scenarios: Optional[set[int]] = None,
     shunt_generator: Optional[ShuntGenerator] = None,
@@ -1521,6 +1562,7 @@ def process_scenario_chunk(
             contains only the current chunk.
         opf_formulation: AC OPF coordinate formulation.
         coinhsl: Optional CoinHSL settings forwarded to Ipopt initialization.
+        enforce_q_limits: Respect the generators' reactive limits in PF mode.
         scenario_timeout_sec: Wall-clock limit in seconds for one load scenario. None disables it.
         skipped_scenarios: Global indices of timed-out load scenarios to omit.
         shunt_generator: Generator for shunt perturbations. None (the default)
@@ -1609,6 +1651,7 @@ def process_scenario_chunk(
                         meta=meta,
                         scenario_data_index=scenario_data_index,
                         shunt_generator=shunt_generator,
+                        enforce_q_limits=enforce_q_limits,
                     )
                 else:
                     raise ValueError(f"Invalid mode: {mode!r}")

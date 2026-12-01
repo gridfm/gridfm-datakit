@@ -15,6 +15,36 @@ settings:
 | `powsybl` | pypowsybl (Open Load Flow). Needs the network to be loaded with `network.reader: powsybl` | `pip install 'gridfm-datakit[powsybl]'` |
 | `lightsim2grid` | [lightsim2grid](https://github.com/Grid2op/lightsim2grid) (C++, no Julia for the power flow) | `pip install 'gridfm-datakit[lightsim2grid]'` |
 
+## Reactive power limits
+
+By default the power flow keeps every PV bus at its voltage set point, whatever reactive power
+its generators must give. With `enforce_q_limits: true` the generator reactive limits
+(`min_q_mvar`, `max_q_mvar`) are enforced instead:
+
+```yaml
+settings:
+  mode: "pf"
+  pf_solver: "lightsim2grid" # or powermodel
+  enforce_q_limits: true
+```
+
+When the generators of a PV bus need more reactive power than the sum of their limits, the bus
+is switched to PQ and each of its generators is held at its own limit. The power flow is then
+solved again, until no PV bus is over its limits. A bus that has been switched stays PQ, even if
+its voltage would then let it come back. The reference bus is never limited: its generators
+take whatever reactive power balances the network.
+
+- `lightsim2grid` does it inside the solver (the `ReactiveLimits` outer loop, lightsim2grid
+  1.3 or later). `powermodel` runs the same loop around the PowerModels power flow. Both give
+  the same buses and the same voltages.
+- On a PV bus that stays PV and has several generators, the split of the bus reactive power
+  between them depends on the solver.
+- The result is described by the `bus_type_final`, `vg_setpoint` and `q_limited` columns (see
+  [Outputs](outputs.md)).
+- It is only available in `mode: pf`, and not with `pf_solver: powsybl`. Some perturbed
+  networks have no solution once the limits are enforced; like any other failed power flow they
+  are logged in `error.log` and skipped.
+
 ## CoinHSL for Ipopt
 
 CoinHSL can replace Ipopt's default linear solver. Install a compatible shared
