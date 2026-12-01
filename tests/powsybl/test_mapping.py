@@ -14,13 +14,16 @@ build_p2g_maps() and to_powsybl_with_mapping() are tested at two levels:
    build_p2g_maps called separately.
 """
 
+from pathlib import Path
+
 import numpy as np
 import pytest
 
 import gridfm_datakit.powsybl as powsybl
-from gridfm_datakit.network import Network, load_net_from_pglib
+from gridfm_datakit.network import Network, load_net_from_file, load_net_from_pglib
 from gridfm_datakit.powsybl.convert import update_powsybl
 from gridfm_datakit.utils.idx_brch import F_BUS, T_BUS
+from gridfm_datakit.utils.idx_gen import GEN_BUS, PG
 
 pytestmark = pytest.mark.skipif(
     not powsybl.is_powsybl_available(),
@@ -297,3 +300,22 @@ class TestToPowsyblMapsFollowOriginalBusNumbers:
 
 def _branch_frames(pp_net):
     return pp_net.get_lines(), pp_net.get_2_windings_transformers()
+
+
+def test_gen_map_follows_generator_buses():
+    """pypowsybl lists generators by voltage level, so a generator appended
+    to the table for an early bus is not last in pypowsybl."""
+    net = load_net_from_file(str(Path(__file__).parent / "grids" / "ieee14.m"))
+    twin = net.gens[1].copy()
+    twin[PG] = 7.0
+    net.gens = np.vstack([net.gens, twin])
+    net.gencosts = np.vstack([net.gencosts, net.gencosts[1]])
+    conv = powsybl.to_powsybl(net)
+    conv.pp_net.per_unit = False
+    gens = conv.pp_net.get_generators(attributes=["bus_breaker_bus_id", "target_p"])
+    rev = net.reverse_bus_index_mapping
+    assert sorted(conv.mapping_p2g.gen.values()) == list(range(net.gens.shape[0]))
+    for pp_gen_id, bus, target_p in gens.itertuples():
+        row = conv.mapping_p2g.gen[pp_gen_id]
+        assert rev[int(net.gens[row, GEN_BUS])] == _bus_number(bus)
+        assert target_p == pytest.approx(net.gens[row, PG])

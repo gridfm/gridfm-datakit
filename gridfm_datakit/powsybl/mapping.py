@@ -3,6 +3,7 @@ from typing import Dict, List, Tuple
 
 from gridfm_datakit.network import Network
 from gridfm_datakit.utils.idx_brch import F_BUS, T_BUS
+from gridfm_datakit.utils.idx_gen import GEN_BUS
 
 from .api import check_powsybl_available
 
@@ -124,7 +125,9 @@ def build_p2g_maps_by_bus_number(
     ``to_powsybl`` names each bus-breaker bus ``BUS-<n>`` after its original
     bus number.  pypowsybl lists buses by voltage level, and buses joined by a
     transformer share one, so position does not give the gridfm row.  Branches
-    are matched by original from and to buses, parallel branches in table
+    are matched by original from and to buses, parallel branc  Generators are
+    matched by original bus, several on a bus in table order, because pypowsybl
+    lists them by voltage level.hes in table
     order, because pypowsybl lists lines before transformers.
 
     Args:
@@ -171,6 +174,19 @@ def build_p2g_maps_by_bus_number(
                     f"for pypowsybl branch {pp_branch_id}",
                 )
             maps.branch[pp_branch_id] = rows.pop(0)
+
+    rows_by_bus: Dict[int, List[int]] = {}
+    for row, bus in enumerate(network.gens[:, GEN_BUS]):
+        rows_by_bus.setdefault(rev[int(bus)], []).append(row)
+    maps.gen = {}
+    gens = pp_net.get_generators(attributes=["bus_breaker_bus_id"])
+    for pp_gen_id, bus in gens["bus_breaker_bus_id"].items():
+        rows = rows_by_bus.get(_bus_number(bus))
+        if not rows:
+            raise ValueError(
+                f"No gridfm generator at bus {_bus_number(bus)} for {pp_gen_id}",
+            )
+        maps.gen[pp_gen_id] = rows.pop(0)
     return maps
 
 
