@@ -125,10 +125,10 @@ def build_p2g_maps_by_bus_number(
     ``to_powsybl`` names each bus-breaker bus ``BUS-<n>`` after its original
     bus number.  pypowsybl lists buses by voltage level, and buses joined by a
     transformer share one, so position does not give the gridfm row.  Branches
-    are matched by original from and to buses, parallel branc  Generators are
+    are matched by original from and to buses, parallel branches in table
+    order, because pypowsybl lists lines before transformers.  Generators are
     matched by original bus, several on a bus in table order, because pypowsybl
-    lists them by voltage level.hes in table
-    order, because pypowsybl lists lines before transformers.
+    lists them by voltage level.
 
     Args:
         network: The gridfm_datakit Network passed to ``to_powsybl``.

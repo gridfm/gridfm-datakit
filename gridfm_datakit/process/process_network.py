@@ -1171,8 +1171,7 @@ def process_scenario_pf_mode(
         leaves the shunts unchanged.
     enforce_q_limits:
         Switch PV buses to PQ when their generators reach a reactive limit
-        (see :mod:`gridfm_datakit.process.q_limits`). Not supported with
-        ``pf_solver='powsybl'``.
+        (see :mod:`gridfm_datakit.process.q_limits`).
 
     Returns
     -------
