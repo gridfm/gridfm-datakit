@@ -37,6 +37,7 @@ _CONFIG_NAME_ENV = "POWSYBL_CONFIG_NAME"
 _DEFAULT_CONFIG_DIR = Path.home() / ".itools"
 _DEFAULT_CONFIG_NAME = "config"
 _CONFIG_EXTENSIONS = (".yml", ".yaml", ".xml")
+_HOME_DIR_ENV = "DYNAWO__HOME_DIR"
 
 _INSTALL_HINT = (
     "The Dynawo backend needs a local Dynawo installation (it is NOT bundled "
@@ -140,28 +141,36 @@ def _dynawo_launchers(os_name: str = os.name) -> tuple:
 
 
 def _dynawo_unavailable_reason() -> Optional[str]:
-    """Return why Dynawo cannot run, or None if the installation looks usable."""
-    config_file = _find_powsybl_config_file()
-    if config_file is None:
-        return (
-            f"no powsybl configuration file found in {_powsybl_config_dir()} "
-            f"(looked for {_DEFAULT_CONFIG_NAME}{{{','.join(_CONFIG_EXTENSIONS)}}})"
-        )
+    """Return why Dynawo cannot run, or None if the installation looks usable.
 
-    home_dir = _read_dynawo_home_dir(config_file)
+    powsybl reads ``DYNAWO__HOME_DIR`` before ``dynawo.homeDir`` in its
+    config file, so this check does too.
+    """
+    home_dir = os.environ.get(_HOME_DIR_ENV)
+    source = _HOME_DIR_ENV
     if not home_dir:
-        return f"{config_file} declares no 'dynawo.homeDir' entry"
+        config_file = _find_powsybl_config_file()
+        if config_file is None:
+            return (
+                f"no powsybl configuration file found in {_powsybl_config_dir()} "
+                f"(looked for {_DEFAULT_CONFIG_NAME}{{{','.join(_CONFIG_EXTENSIONS)}}}) "
+                f"and {_HOME_DIR_ENV} is not set"
+            )
+        home_dir = _read_dynawo_home_dir(config_file)
+        if not home_dir:
+            return f"{config_file} declares no 'dynawo.homeDir' entry"
+        source = config_file
 
     home = Path(home_dir).expanduser()
     if not home.is_dir():
-        return f"dynawo.homeDir '{home}' (from {config_file}) is not a directory"
+        return f"dynawo.homeDir '{home}' (from {source}) is not a directory"
 
     # The launcher powsybl-dynawo invokes. Its absence means homeDir points at
     # something that is not a Dynawo installation.
     launchers = _dynawo_launchers()
     if not any((home / launcher).is_file() for launcher in launchers):
         return (
-            f"dynawo.homeDir '{home}' (from {config_file}) contains no Dynawo "
+            f"dynawo.homeDir '{home}' (from {source}) contains no Dynawo "
             f"launcher (expected one of {', '.join(launchers)})"
         )
 
