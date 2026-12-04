@@ -87,6 +87,9 @@ dynawo:
 pypowsybl reads its configuration from `~/.itools` only, whatever the
 environment. `.yml`, `.yaml` and `.xml` config files are all recognised.
 
+powsybl also reads the Dynawo folder from `DYNAWO__HOME_DIR`, which needs no
+config file and takes precedence over `dynawo.homeDir`.
+
 ### Checking the installation
 
 ```bash
