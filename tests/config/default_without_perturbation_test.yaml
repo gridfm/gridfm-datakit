@@ -26,7 +26,7 @@ topology_perturbation:
 
 generation_perturbation:
   type: "none" # Type of generation perturbation; options: cost_permutation, cost_perturbation, none
-  # WARNING: the following parameter is only used if type is "cost_permutation"
+  # WARNING: the following parameter is only used if type is "cost_perturbation"
   sigma: 1.0 # Size of range used for sampling scaling factor
 
 admittance_perturbation:
