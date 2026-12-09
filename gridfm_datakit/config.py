@@ -247,7 +247,6 @@ class _ShuntPerturbationConfig(_ConfigModel):
     """Optional fields shared by shunt perturbations."""
 
     sampling: Optional[Literal["uniform", "listed"]] = None
-    n_shunt_variants: Optional[_PositiveInt] = None
     shunts: Optional[Annotated[list[_ShuntBankConfig], Field(min_length=1)]] = None
     configurations: Optional[
         Annotated[list[list[Annotated[int, Field(ge=0)]]], Field(min_length=1)]
@@ -268,13 +267,9 @@ class _DiscreteShuntStepsConfig(_ShuntPerturbationConfig):
         if len(set(buses)) != len(buses):
             raise ValueError("every shunt bus must be listed only once")
         if self.sampling == "uniform":
-            if self.n_shunt_variants is None:
-                raise ValueError("n_shunt_variants is required with uniform sampling")
             if self.configurations is not None:
                 raise ValueError("configurations is only used with listed sampling")
             return self
-        if self.n_shunt_variants is not None:
-            raise ValueError("n_shunt_variants is only used with uniform sampling")
         if self.configurations is None:
             raise ValueError("configurations is required with listed sampling")
         for configuration in self.configurations:

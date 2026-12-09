@@ -1098,8 +1098,9 @@ def process_scenario_pf_mode(
 ) -> List[np.ndarray]:
     """Processes a load scenario in PF mode.
 
-    In PF mode, OPF is run first to get generator setpoints, then topology
-    and shunt perturbations are applied. This can lead to constraint violations (overloads,
+    In PF mode, the generation, admittance and shunt perturbations are applied
+    first and the OPF is run on the result to get generator setpoints, then
+    topology perturbations are applied. This can lead to constraint violations (overloads,
     voltage violations) since the setpoints are not re-optimized for the new topology.
 
     Parameters
@@ -1148,8 +1149,9 @@ def process_scenario_pf_mode(
         Optional local index into a sliced ``scenarios`` tensor. Defaults to
         ``scenario_index`` for callers that pass the full tensor.
     shunt_generator:
-        Generator for shunt perturbations, applied to every topology variant.
-        None (the default) leaves the shunts unchanged.
+        Generator for shunt perturbations, applied before the OPF like the
+        admittance perturbations, so every topology variant keeps the drawn
+        shunt steps. None (the default) leaves the shunts unchanged.
 
     Returns
     -------
@@ -1176,6 +1178,11 @@ def process_scenario_pf_mode(
     # Apply admittance perturbations
     perturbations = admittance_generator.generate(perturbations)
 
+    # Apply shunt perturbations: switched banks are part of the operating
+    # point, so the OPF sees them
+    if shunt_generator is not None:
+        perturbations = shunt_generator.generate(perturbations)
+
     net = next(perturbations)
 
     # first run OPF to get the gen set points
@@ -1192,10 +1199,6 @@ def process_scenario_pf_mode(
 
     # Generate perturbed topologies
     perturbations = topology_generator.generate(net_pf)
-
-    # Apply shunt perturbations to every topology variant
-    if shunt_generator is not None:
-        perturbations = shunt_generator.generate(perturbations)
 
     if pf_solver == "powsybl":
         powsybl.check_powsybl_available()

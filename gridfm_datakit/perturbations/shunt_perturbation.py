@@ -1,7 +1,7 @@
 """Discrete step perturbations of switchable bus shunts.
 
 Capacitor and reactor banks are switched in discrete steps. The generators in
-this module turn every input network into one variant per step configuration,
+this module set the banks of every input network to one step configuration,
 writing the selected values into the bus table. Values follow the MATPOWER
 convention and are absolute (they replace the bus value, they are not added to
 it): ``BS`` is the reactive power injected at V = 1 p.u. in MVAr (positive for
@@ -58,16 +58,18 @@ class NoShuntPerturbationGenerator(ShuntGenerator):
 class DiscreteShuntStepGenerator(ShuntGenerator):
     """Set switchable shunts to one of their discrete steps.
 
-    Every input example yields one variant per step configuration. A step
+    Every input example yields one perturbed example, like the admittance
+    perturbation: one step configuration is drawn for it, never more. A step
     configuration holds one step index per shunt bank.
 
-    With ``sampling="uniform"``, ``n_shunt_variants`` configurations are drawn
-    per example, each step index uniformly and independently (with
-    replacement, so two variants of one example may coincide). The draws use
-    the global NumPy random state, so the seed handling of the pipeline applies.
+    With ``sampling="uniform"``, the step index of every bank is drawn
+    uniformly and independently.
 
-    With ``sampling="listed"``, every configuration of ``configurations`` is
-    applied to every example, in order, and nothing random is drawn.
+    With ``sampling="listed"``, one row of ``configurations`` is drawn
+    uniformly, so ``configurations`` lists the allowed combinations of steps.
+
+    The draws use the global NumPy random state, so the seed handling of the
+    pipeline applies.
     """
 
     def __init__(
@@ -75,7 +77,6 @@ class DiscreteShuntStepGenerator(ShuntGenerator):
         base_net: Network,
         shunts: Sequence[Mapping[str, Any]],
         sampling: str,
-        n_shunt_variants: Optional[int] = None,
         configurations: Optional[Sequence[Sequence[int]]] = None,
     ) -> None:
         """Initialize the discrete shunt step generator.
@@ -87,11 +88,9 @@ class DiscreteShuntStepGenerator(ShuntGenerator):
                 step) and optionally ``gs_steps_mw`` (the GS value of every
                 step, same length; GS is left unchanged when absent).
             sampling: ``"uniform"`` or ``"listed"``.
-            n_shunt_variants: Number of configurations drawn per example.
-                Required with ``"uniform"``, not allowed with ``"listed"``.
             configurations: Step index of every shunt bank, one row per
-                configuration. Required with ``"listed"``, not allowed with
-                ``"uniform"``.
+                allowed configuration. Required with ``"listed"``, not
+                allowed with ``"uniform"``.
 
         Raises:
             ValueError: If a bus is unknown or repeated, the steps of a bank are
@@ -130,14 +129,10 @@ class DiscreteShuntStepGenerator(ShuntGenerator):
 
         n_steps = np.array([steps.size for steps in self.bs_steps])
         if sampling == "uniform":
-            if n_shunt_variants is None or n_shunt_variants < 1:
-                raise ValueError("uniform sampling requires n_shunt_variants >= 1")
             if configurations is not None:
                 raise ValueError("configurations is only used with listed sampling")
             self.configurations = None
         elif sampling == "listed":
-            if n_shunt_variants is not None:
-                raise ValueError("n_shunt_variants is only used with uniform sampling")
             if configurations is None or len(configurations) == 0:
                 raise ValueError(
                     "listed sampling requires a non-empty configurations list",
@@ -156,40 +151,36 @@ class DiscreteShuntStepGenerator(ShuntGenerator):
             raise ValueError(f"Unknown shunt sampling: {sampling!r}")
 
         self.sampling = sampling
-        self.n_shunt_variants = n_shunt_variants
         self._n_steps = n_steps
 
-    def _draw_configurations(self) -> np.ndarray:
-        """Return the step configurations to apply to one example.
+    def _draw_configuration(self) -> np.ndarray:
+        """Draw the step configuration of one example.
 
         Returns:
-            Array of shape (n_configurations, n_shunts) of step indices.
+            Array of shape (n_shunts,) of step indices.
         """
         if self.configurations is not None:
-            return self.configurations
-        return np.column_stack(
-            [np.random.randint(n, size=self.n_shunt_variants) for n in self._n_steps],
-        )
+            return self.configurations[np.random.randint(len(self.configurations))]
+        return np.array([np.random.randint(n) for n in self._n_steps])
 
     def generate(
         self,
         example_generator: Generator[Network, None, None],
     ) -> Generator[Network, None, None]:
-        """Yield one copy of every example per step configuration.
+        """Set the shunt banks of every example to one drawn configuration.
 
         Args:
             example_generator: A generator producing the examples.
 
         Yields:
-            A copy of an example with the shunt banks set to the steps of one
-            configuration.
+            A copy of the example with the shunt banks set to the steps of the
+            drawn configuration.
         """
         for example in example_generator:
-            for configuration in self._draw_configurations():
-                variant = example.copy_for_perturbation()
-                for j, step in enumerate(configuration):
-                    row = self.rows[j]
-                    variant.buses[row, BS] = self.bs_steps[j][step]
-                    if self.gs_steps[j] is not None:
-                        variant.buses[row, GS] = self.gs_steps[j][step]
-                yield variant
+            variant = example.copy_for_perturbation()
+            for j, step in enumerate(self._draw_configuration()):
+                row = self.rows[j]
+                variant.buses[row, BS] = self.bs_steps[j][step]
+                if self.gs_steps[j] is not None:
+                    variant.buses[row, GS] = self.gs_steps[j][step]
+            yield variant

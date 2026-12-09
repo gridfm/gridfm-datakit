@@ -12,15 +12,19 @@ Values follow the MATPOWER bus table convention and are **absolute**: they repla
 
 As for every bus, the applied values are written to the `GS` and `BS` columns of `bus_data`, in per unit on `baseMVA`.
 
-A step configuration holds one step index per shunt bank. Every network reaching the shunt stage yields one variant per configuration:
+A step configuration holds one step index per shunt bank. Like the admittance perturbation, the shunt perturbation draws one configuration for every network reaching it and yields that network once; it never creates extra samples:
 
-- `sampling: uniform` draws `n_shunt_variants` configurations per network, each step index uniformly and independently (with replacement). The draws use the seeded NumPy random state of the pipeline.
-- `sampling: listed` applies every row of `configurations`, in order, and draws nothing.
+- `sampling: uniform` draws the step index of every bank uniformly and independently.
+- `sampling: listed` draws one row of `configurations` uniformly, so `configurations` lists the allowed combinations of steps.
+
+The draws use the seeded NumPy random state of the pipeline.
 
 ## Position in the pipeline
 
-- PF mode: after the OPF and the topology perturbation, so the OPF set-points are computed with the base shunts and the power flow then sees the switched banks.
-- OPF mode: after the admittance perturbation, so the OPF optimizes with the switched banks.
+A switched bank is part of the operating point, like the admittance values, so the OPF sees it.
+
+- PF mode: after the admittance perturbation and before the OPF, so the OPF set-points are computed with the switched banks. The topology variants are created after the OPF and keep the switched banks.
+- OPF mode: after the admittance perturbation, with one draw per topology variant.
 
 ## Example
 
@@ -34,10 +38,9 @@ shunt_perturbation:
     - bus: 5
       bs_steps_mvar: [-5.0, 0.0]
       gs_steps_mw: [0.5, 0.0]
-  configurations:             # listed only: one step index per bank
+  configurations:             # listed only: the allowed step indices, one per bank
     - [0, 1]
     - [2, 0]
-  # n_shunt_variants: 4       # uniform only
 ```
 
 ## Solver support

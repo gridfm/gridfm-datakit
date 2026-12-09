@@ -394,7 +394,6 @@ def initialize_shunt_generator(
         used_args = {
             "sampling": args.sampling,
             "shunts": args.shunts,
-            "n_shunt_variants": getattr(args, "n_shunt_variants", None),
             "configurations": getattr(args, "configurations", None),
         }
         generator = DiscreteShuntStepGenerator(base_net, **used_args)

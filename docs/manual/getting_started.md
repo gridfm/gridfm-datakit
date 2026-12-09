@@ -73,8 +73,7 @@ admittance_perturbation:
 # Optional: switch capacitor/reactor banks between discrete steps (see Shunt Perturbations)
 # shunt_perturbation:
 #   type: "discrete_steps" # options: discrete_steps, none
-#   sampling: "uniform" # options: uniform, listed
-#   n_shunt_variants: 2 # uniform only; listed takes a `configurations` table instead
+#   sampling: "uniform" # options: uniform (one random step per bank), listed (one random row of a `configurations` table)
 #   shunts:
 #     - bus: 9
 #       bs_steps_mvar: [0.0, 10.0, 19.0]
