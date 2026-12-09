@@ -32,11 +32,10 @@ _pypowsybl_dynamic = None
 
 # Where powsybl looks for its configuration, and how the Dynawo installation is
 # declared in it. See https://powsybl.readthedocs.io/ (itools configuration).
-_CONFIG_DIR_ENV = "POWSYBL_CONFIG_DIR"
-_CONFIG_NAME_ENV = "POWSYBL_CONFIG_NAME"
 _DEFAULT_CONFIG_DIR = Path.home() / ".itools"
 _DEFAULT_CONFIG_NAME = "config"
 _CONFIG_EXTENSIONS = (".yml", ".yaml", ".xml")
+_HOME_DIR_ENV = "DYNAWO__HOME_DIR"
 
 _INSTALL_HINT = (
     "The Dynawo backend needs a local Dynawo installation (it is NOT bundled "
@@ -93,17 +92,19 @@ def check_pypowsybl_dynamic_available() -> None:
 
 
 def _powsybl_config_dir() -> Path:
-    """Return the directory powsybl reads its configuration from."""
-    env = os.environ.get(_CONFIG_DIR_ENV)
-    return Path(env) if env else _DEFAULT_CONFIG_DIR
+    """Return the directory powsybl reads its configuration from.
+
+    pypowsybl takes it from Java system properties only, so no environment
+    variable moves it.
+    """
+    return _DEFAULT_CONFIG_DIR
 
 
 def _find_powsybl_config_file() -> Optional[Path]:
     """Return the powsybl config file, or None if there is none."""
     config_dir = _powsybl_config_dir()
-    name = os.environ.get(_CONFIG_NAME_ENV, _DEFAULT_CONFIG_NAME)
     for ext in _CONFIG_EXTENSIONS:
-        candidate = config_dir / f"{name}{ext}"
+        candidate = config_dir / f"{_DEFAULT_CONFIG_NAME}{ext}"
         if candidate.is_file():
             return candidate
     return None
@@ -140,28 +141,36 @@ def _dynawo_launchers(os_name: str = os.name) -> tuple:
 
 
 def _dynawo_unavailable_reason() -> Optional[str]:
-    """Return why Dynawo cannot run, or None if the installation looks usable."""
-    config_file = _find_powsybl_config_file()
-    if config_file is None:
-        return (
-            f"no powsybl configuration file found in {_powsybl_config_dir()} "
-            f"(looked for {_DEFAULT_CONFIG_NAME}{{{','.join(_CONFIG_EXTENSIONS)}}})"
-        )
+    """Return why Dynawo cannot run, or None if the installation looks usable.
 
-    home_dir = _read_dynawo_home_dir(config_file)
+    powsybl reads ``DYNAWO__HOME_DIR`` before ``dynawo.homeDir`` in its
+    config file, so this check does too.
+    """
+    home_dir = os.environ.get(_HOME_DIR_ENV)
+    source = _HOME_DIR_ENV
     if not home_dir:
-        return f"{config_file} declares no 'dynawo.homeDir' entry"
+        config_file = _find_powsybl_config_file()
+        if config_file is None:
+            return (
+                f"no powsybl configuration file found in {_powsybl_config_dir()} "
+                f"(looked for {_DEFAULT_CONFIG_NAME}{{{','.join(_CONFIG_EXTENSIONS)}}}) "
+                f"and {_HOME_DIR_ENV} is not set"
+            )
+        home_dir = _read_dynawo_home_dir(config_file)
+        if not home_dir:
+            return f"{config_file} declares no 'dynawo.homeDir' entry"
+        source = config_file
 
     home = Path(home_dir).expanduser()
     if not home.is_dir():
-        return f"dynawo.homeDir '{home}' (from {config_file}) is not a directory"
+        return f"dynawo.homeDir '{home}' (from {source}) is not a directory"
 
     # The launcher powsybl-dynawo invokes. Its absence means homeDir points at
     # something that is not a Dynawo installation.
     launchers = _dynawo_launchers()
     if not any((home / launcher).is_file() for launcher in launchers):
         return (
-            f"dynawo.homeDir '{home}' (from {config_file}) contains no Dynawo "
+            f"dynawo.homeDir '{home}' (from {source}) contains no Dynawo "
             f"launcher (expected one of {', '.join(launchers)})"
         )
 
