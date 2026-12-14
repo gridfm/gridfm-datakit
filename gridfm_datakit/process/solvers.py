@@ -27,7 +27,7 @@ from gridfm_datakit.utils.idx_brch import (
     SHIFT,
     TAP,
 )
-from gridfm_datakit.utils.idx_bus import BUS_I, BUS_TYPE, PD, QD, VA, VM
+from gridfm_datakit.utils.idx_bus import BS, BUS_I, BUS_TYPE, GS, PD, QD, VA, VM
 from gridfm_datakit.utils.idx_cost import COST, NCOST
 from gridfm_datakit.utils.idx_gen import GEN_STATUS, PG, QG, VG
 from typing import Union
@@ -77,7 +77,7 @@ def _julia_pm_data(net: Network, jl: Any) -> Any:
     The MATPOWER case is written to a file and parsed only once per
     (process, base network, branch ratings/tap/shift/angle limits); after
     that each call resets one process-local work dictionary with the mutable
-    state (loads, setpoints, statuses, admittances, costs). The returned object
+    state (loads, bus shunts, setpoints, statuses, admittances, costs). The returned object
     is valid only until the next call in this worker; solver calls are serial.
     Its contents are field-for-field equivalent to
     ``PowerModels.parse_file(net.to_mpc(...))`` (see
@@ -144,6 +144,8 @@ def _julia_pm_data(net: Network, jl: Any) -> Any:
         net.branches[:, BR_R],
         net.branches[:, BR_X],
         net.branches[:, BR_B],
+        net.buses[:, GS],
+        net.buses[:, BS],
     )
 
 
