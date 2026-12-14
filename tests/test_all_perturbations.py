@@ -5,6 +5,27 @@ from gridfm_datakit.generate import generate_power_flow_data_distributed
 from concurrent.futures import ProcessPoolExecutor
 from gridfm_datakit.validation import validate_generated_data
 
+# Shunt banks of case24_ieee_rts: the reactor of the case file at bus 6 and a
+# capacitor added at bus 3.
+_SHUNT_BANKS = [
+    {"bus": 6, "bs_steps_mvar": [-100.0, -50.0, 0.0]},
+    {"bus": 3, "bs_steps_mvar": [0.0, 25.0, 50.0]},
+]
+SHUNT_SECTIONS = {
+    "none": None,
+    "uniform": {
+        "type": "discrete_steps",
+        "sampling": "uniform",
+        "shunts": _SHUNT_BANKS,
+    },
+    "listed": {
+        "type": "discrete_steps",
+        "sampling": "listed",
+        "shunts": _SHUNT_BANKS,
+        "configurations": [[0, 0], [1, 2], [2, 1]],
+    },
+}
+
 
 def run_generation(config_params):
     """Run generation with specific perturbation configuration."""
@@ -21,6 +42,9 @@ def run_generation(config_params):
         args.generation_perturbation.type = config_params["generation_type"]
         args.admittance_perturbation.type = config_params["admittance_type"]
         args.settings.mode = config_params["mode"]
+        shunt_section = SHUNT_SECTIONS[config_params.get("shunt_type", "none")]
+        if shunt_section is not None:
+            args.shunt_perturbation = NestedNamespace(**shunt_section)
 
         # Set test parameters
         args.load.scenarios = 5
@@ -46,6 +70,7 @@ def test_all_perturbation_combinations(tmp_path):
     topology_types = ["none", "n_minus_k", "random"]
     generation_types = ["none", "cost_permutation", "cost_perturbation"]
     admittance_types = ["none", "random_perturbation"]
+    shunt_types = ["uniform", "listed"]
 
     base_load_generator = "agg_load_profile"
     base_topology_type = "random"
@@ -124,6 +149,20 @@ def test_all_perturbation_combinations(tmp_path):
                 "mode": mode,
             },
         )
+
+        for shunt in shunt_types:
+            # base configuration plus a shunt perturbation
+            test_configs.append(
+                {
+                    "test_name": f"load_{base_load_generator}_topo_{base_topology_type}_gen_{base_generation_type}_adm_{base_admittance_type}_shunt_{shunt}_mode_{mode}",
+                    "load_generator": base_load_generator,
+                    "topology_type": base_topology_type,
+                    "generation_type": base_generation_type,
+                    "admittance_type": base_admittance_type,
+                    "shunt_type": shunt,
+                    "mode": mode,
+                },
+            )
 
     for config in test_configs:
         config["data_dir"] = str(tmp_path / config["test_name"])

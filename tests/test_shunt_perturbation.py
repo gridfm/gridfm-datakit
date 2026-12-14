@@ -337,9 +337,10 @@ def test_config_rejects_shunts_with_powsybl_pf():
 # --- position in the PF pipeline -------------------------------------------------
 
 
-def test_pf_mode_runs_the_opf_with_the_drawn_steps(base_net, monkeypatch, tmp_path):
-    """In PF mode the shunt draw is applied before the OPF, like admittances."""
+def test_pf_mode_runs_the_opf_with_the_base_shunts(base_net, monkeypatch, tmp_path):
+    """In PF mode the banks are switched after the OPF, like the topology."""
     row = base_net.bus_index_mapping[9]
+    base_bs = base_net.buses[row, BS]
     seen = []
 
     def fake_opf(net, jl):
@@ -368,7 +369,8 @@ def test_pf_mode_runs_the_opf_with_the_drawn_steps(base_net, monkeypatch, tmp_pa
         ),
     )
 
-    assert seen == [30.0]
+    assert base_bs != 30.0
+    assert seen == [base_bs]
 
 
 # --- end-to-end generation ------------------------------------------------------
@@ -489,8 +491,8 @@ def test_generation_draws_one_listed_row_per_scenario(tmp_path, mode):
     _assert_solved_with_the_written_steps(bus, branch, row, net.baseMVA)
 
 
-def test_pf_topology_variants_keep_the_drawn_steps(tmp_path):
-    """The banks are switched before the OPF, so all topology variants share them."""
+def test_pf_topology_variants_draw_their_own_steps(tmp_path):
+    """The banks are switched after the OPF, with one draw per topology variant."""
     net = load_net_from_file(str(_GRID))
     row = net.bus_index_mapping[9]
     config = _generation_config(tmp_path, "pf", "powermodel", scenarios=4)
@@ -502,8 +504,8 @@ def test_pf_topology_variants_keep_the_drawn_steps(tmp_path):
 
     per_load = at_shunt.groupby("load_scenario_idx")
     assert per_load["scenario"].nunique().max() > 1
-    assert (per_load["BS"].nunique() == 1).all()
-    assert at_shunt["BS"].nunique() == 2
+    # variants of one load scenario do not all share the same draw
+    assert per_load["BS"].nunique().max() > 1
 
 
 def test_distributed_generation_draws_shunt_steps(tmp_path):

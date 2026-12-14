@@ -21,10 +21,8 @@ The draws use the seeded NumPy random state of the pipeline.
 
 ## Position in the pipeline
 
-A switched bank is part of the operating point, like the admittance values, so the OPF sees it.
-
-- PF mode: after the admittance perturbation and before the OPF, so the OPF set-points are computed with the switched banks. The topology variants are created after the OPF and keep the switched banks.
-- OPF mode: after the admittance perturbation, with one draw per topology variant.
+- PF mode: after the OPF and the topology perturbation, with one draw per topology variant. The OPF set-points are computed with the base shunts and the power flow then sees the switched banks, as for corrective switching after a contingency.
+- OPF mode: after the admittance perturbation, with one draw per topology variant, so the OPF optimizes with the switched banks.
 
 ## Example
 
