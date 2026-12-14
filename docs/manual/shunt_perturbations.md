@@ -1,7 +1,7 @@
 # Shunt Perturbations
 
 ## Overview
-Switchable capacitor and reactor banks are operated in discrete steps. Shunt perturbations set selected bus shunts to one of their steps, so the dataset covers several reactive compensation states for the same load and dispatch.
+Switchable capacitor and reactor banks are operated in discrete steps. Shunt perturbations set selected bus shunts to one of their steps, so the dataset covers different reactive compensation states across scenarios.
 
 The section is optional. Without it, or with `type: none`, the bus shunts keep the values of the case file and no random number is drawn.
 
