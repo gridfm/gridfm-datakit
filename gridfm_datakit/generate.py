@@ -46,6 +46,7 @@ from gridfm_datakit.utils.param_handler import (
     get_load_scenario_generator,
     initialize_admittance_generator,
     initialize_generation_generator,
+    initialize_shunt_generator,
     initialize_topology_generator,
 )
 from gridfm_datakit.utils.random_seed import _DEFAULT_SEED_POLICY, custom_seed
@@ -500,6 +501,12 @@ def generate_power_flow_data(
         net,
     )
 
+    # Initialize shunt generator (the section is optional)
+    shunt_generator = initialize_shunt_generator(
+        getattr(args, "shunt_perturbation", None),
+        net,
+    )
+
     jl = init_julia(
         args.settings.max_iter,
         file_paths["solver_log_dir"],
@@ -537,6 +544,7 @@ def generate_power_flow_data(
                             file_paths["error_log"],
                             args.settings.include_dc_res,
                             jl,
+                            shunt_generator=shunt_generator,
                         )
                     elif args.settings.mode == "pf":
                         processed_data = process_scenario_pf_mode(
@@ -554,6 +562,7 @@ def generate_power_flow_data(
                             jl,
                             args.settings.pf_solver,
                             meta=meta,
+                            shunt_generator=shunt_generator,
                         )
                     else:
                         raise ValueError("Invalid mode!")
@@ -667,6 +676,12 @@ def generate_power_flow_data_distributed(
         net,
     )
 
+    # Initialize shunt generator (the section is optional)
+    shunt_generator = initialize_shunt_generator(
+        getattr(args, "shunt_perturbation", None),
+        net,
+    )
+
     max_large_chunk_size = max(stop - start for start, stop in large_chunks)
     worker_count = min(configured_processes, max_large_chunk_size)
     process_backend = getattr(args.settings, "process_backend", "process_pool_executor")
@@ -697,6 +712,7 @@ def generate_power_flow_data_distributed(
         worker_meta,
         args.settings.opf_formulation,
         args.settings.coinhsl.to_dict(),
+        shunt_generator,
     )
 
     with open(file_paths["tqdm_log"], "a", encoding="utf-8") as f:
