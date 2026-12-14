@@ -250,10 +250,7 @@ def _setup_environment(
     # paths: the schema cannot tell whether the package is installed, and the
     # check must happen before an existing output directory is removed.
     if args.settings.pf_solver == "lightsim2grid":
-        if getattr(args.settings, "enforce_q_limits", False):
-            lightsim2grid.check_q_limits_available()
-        else:
-            lightsim2grid.check_lightsim2grid_available()
+        lightsim2grid.check_lightsim2grid_available()
 
     # Setup output directory
     base_path = os.path.join(args.settings.data_dir, args.network.name, "raw")

@@ -21,11 +21,7 @@ from gridfm_datakit.utils.idx_brch import (
 from gridfm_datakit.utils.idx_bus import BS, BUS_I, BUS_TYPE, GS, PD, QD, REF, VA, VM
 from gridfm_datakit.utils.idx_gen import GEN_BUS, GEN_STATUS, PG, QMAX, QMIN, VG
 
-from .api import (
-    check_lightsim2grid_available,
-    check_q_limits_available,
-    lightsim2grid_network,
-)
+from .api import check_lightsim2grid_available, lightsim2grid_network
 from .mapping import MappingL2G, build_l2g_maps
 
 logger = logging.getLogger(__name__)
@@ -127,13 +123,9 @@ def to_lightsim2grid(
         The LSGrid, its index maps to ``net`` and a snapshot of what it was built from.
 
     Raises:
-        ImportError: If lightsim2grid (or, with ``enforce_q_limits``, its
-            ``ReactiveLimits`` outer loop) is not available.
+        ImportError: If lightsim2grid is not available.
     """
-    if enforce_q_limits:
-        check_q_limits_available()
-    else:
-        check_lightsim2grid_available()
+    check_lightsim2grid_available()
     gens = net.gens
     if enforce_q_limits:
         gens = gens.copy()

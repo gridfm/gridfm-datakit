@@ -24,17 +24,9 @@ from gridfm_datakit.utils.idx_gen import GEN_BUS, PG, QMAX, QMIN, VG
 from gridfm_datakit.validation import validate_generated_data
 
 
-def _q_limits_available() -> bool:
-    try:
-        l2g.check_q_limits_available()
-    except ImportError:
-        return False
-    return True
-
-
 pytestmark = pytest.mark.skipif(
-    not _q_limits_available(),
-    reason="needs lightsim2grid >= 1.3. Install with: pip install gridfm-datakit[lightsim2grid]",
+    not l2g.is_lightsim2grid_available(),
+    reason="lightsim2grid is not installed. Install with: pip install gridfm-datakit[lightsim2grid]",
 )
 
 _GRID = Path(__file__).parents[1] / "powsybl" / "grids" / "ieee14.m"

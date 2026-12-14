@@ -1233,10 +1233,7 @@ def process_scenario_pf_mode(
             powsybl.free_slack_reactive_limits(pp_net, net, mapping_p2g)
 
     if pf_solver == "lightsim2grid":
-        if enforce_q_limits:
-            lightsim2grid.check_q_limits_available()
-        else:
-            lightsim2grid.check_lightsim2grid_available()
+        lightsim2grid.check_lightsim2grid_available()
 
     def _solve_powermodel(work: Network) -> Tuple[Any, ...]:
         res = run_pf(work, jl, fast=pf_fast)

@@ -24,7 +24,6 @@ from gridfm_datakit.network import Network
 
 from .api import (
     check_lightsim2grid_available,
-    check_q_limits_available,
     is_lightsim2grid_available,
     lightsim2grid_network,
 )
@@ -70,7 +69,6 @@ __all__ = [
     "lightsim2grid_network",
     "is_lightsim2grid_available",
     "check_lightsim2grid_available",
-    "check_q_limits_available",
     "run_ls_pf",
     "get_pf_res",
 ]
