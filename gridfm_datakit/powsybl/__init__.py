@@ -53,7 +53,6 @@ from .api import check_powsybl_available, is_powsybl_available, pypowsybl
 from .convert import (
     ConversionOptions,
     ConvertedNetwork,
-    free_slack_reactive_limits,
     from_powsybl,
     to_powsybl,
     update_powsybl,
@@ -402,7 +401,6 @@ __all__ = [
     "from_powsybl",
     "to_powsybl",
     "update_powsybl",
-    "free_slack_reactive_limits",
     #
     "build_p2g_maps",
     "MappingP2G",

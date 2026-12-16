@@ -1228,12 +1228,12 @@ def process_scenario_pf_mode(
         pp_net = meta["pp_net"]
         mapping_p2g = meta["mapping_p2g"]
         base_variant_id = pp_net.get_working_variant_id()
-        lf_params = powsybl.get_default_lf_params(enforce_q_limits)
-        if enforce_q_limits:
-            powsybl.free_slack_reactive_limits(pp_net, net, mapping_p2g)
+        lf_params = powsybl.get_default_lf_params()
 
     if pf_solver == "lightsim2grid":
         lightsim2grid.check_lightsim2grid_available()
+    if enforce_q_limits and pf_solver == "powsybl":
+        raise ValueError("enforce_q_limits is not supported with pf_solver='powsybl'")
 
     def _solve_powermodel(work: Network) -> Tuple[Any, ...]:
         res = run_pf(work, jl, fast=pf_fast)
@@ -1354,12 +1354,6 @@ def process_scenario_pf_mode(
                         pf_metadata,
                         mapping_p2g,
                     )
-                    if enforce_q_limits:
-                        res["solution"]["arrays"] = _solution_arrays(
-                            res,
-                            perturbation,
-                        )
-                        settle_native_q_limits(perturbation, res)
                 except Exception as e:
                     with open(error_log_file, "a", encoding="utf-8") as f:
                         f.write(
