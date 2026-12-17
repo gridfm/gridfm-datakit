@@ -6,6 +6,7 @@ from abc import ABC, abstractmethod
 import plotly.graph_objects as go
 from plotly.subplots import make_subplots
 from copy import deepcopy
+from dataclasses import dataclass
 from multiprocessing import Pool
 from gridfm_datakit.network import Network
 from gridfm_datakit.process.process_network import init_julia
@@ -13,12 +14,69 @@ from gridfm_datakit.utils.random_seed import custom_seed
 from typing import Tuple, Any, Dict, Optional
 
 
+@dataclass(frozen=True)
+class LinearReactivePower:
+    r"""Reactive demand that follows active demand linearly around the base case.
+
+    For a load with base values $(p, q)$ and perturbed active power
+    $\tilde{p} = p \cdot f$:
+
+    $$
+    \tilde{q} = q + \left(a + b \, \frac{q}{p}\right)(\tilde{p} - p)
+    + s \, |p| \, z, \qquad z \sim \mathcal{N}(0, 1)
+    $$
+
+    It is evaluated as $q + (a p + b q)(f - 1) + s |p| z$, which is the same
+    expression without the division, so loads with $p = 0$ need no special case.
+
+    The default coefficients were fitted on measurements of one grid (New Zealand, 2024)
+    and depend on that dataset. See the load scenarios page of the manual.
+
+    Args:
+        base_slope: $a$, slope of reactive against active power at unity power factor.
+        tan_phi_slope: $b$, increase of that slope per unit of $q / p$.
+        noise_std: $s$, standard deviation of the noise as a fraction of $|p|$.
+    """
+
+    base_slope: float = 0.24
+    tan_phi_slope: float = 0.24
+    noise_std: float = 0.052
+
+    def sensitivity(self, p_ref: np.ndarray, q_ref: np.ndarray) -> np.ndarray:
+        """Return the change in reactive power per unit change of the load factor.
+
+        Args:
+            p_ref: Base active power of each load.
+            q_ref: Base reactive power of each load.
+
+        Returns:
+            numpy.ndarray: Array with the shape of ``p_ref``.
+        """
+        return self.base_slope * p_ref + self.tan_phi_slope * q_ref
+
+
 def _find_largest_scaling_factor_worker(
-    args: Tuple[Network, float, float, float, bool, int, Optional[Dict[str, Any]]],
+    args: Tuple[
+        Network,
+        float,
+        float,
+        float,
+        bool,
+        int,
+        Optional[Dict[str, Any]],
+        Optional[LinearReactivePower],
+    ],
 ) -> float:
-    (net, max_scaling, step_size, start, change_reactive_power, max_iter, coinhsl) = (
-        args
-    )
+    (
+        net,
+        max_scaling,
+        step_size,
+        start,
+        change_reactive_power,
+        max_iter,
+        coinhsl,
+        reactive_power_model,
+    ) = args
 
     net = deepcopy(net)
     # Get reference values from Network class (PD and QD columns)
@@ -38,7 +96,10 @@ def _find_largest_scaling_factor_worker(
     while (u <= max_scaling) and converged:
         # Update load values in the Network using properties
         net.Pd = p_ref * u
-        if change_reactive_power:
+        if reactive_power_model is not None:
+            # Noise-free reactive demand of the scenarios at this scaling
+            net.Qd = q_ref + reactive_power_model.sensitivity(p_ref, q_ref) * (u - 1)
+        elif change_reactive_power:
             net.Qd = q_ref * u
         else:
             net.Qd = q_ref  # Keep original QD
@@ -220,6 +281,7 @@ class LoadScenarioGeneratorBase(ABC):
         change_reactive_power: bool,
         max_iter: int,
         coinhsl: Optional[Dict[str, Any]] = None,
+        reactive_power_model: Optional[LinearReactivePower] = None,
     ) -> Tuple[Pool, Any]:
         """Finds the largest load scaling factor that maintains OPF convergence.
 
@@ -231,6 +293,8 @@ class LoadScenarioGeneratorBase(ABC):
             change_reactive_power: Whether to scale reactive power.
             max_iter: Maximum iterations for the OPF solver.
             coinhsl: Optional CoinHSL settings for the OPF solver.
+            reactive_power_model: Optional linear model of reactive demand. When given,
+                it replaces the joint scaling of active and reactive power.
 
         Returns:
             float: Largest scaling factor that maintains OPF convergence.
@@ -250,6 +314,7 @@ class LoadScenarioGeneratorBase(ABC):
                     change_reactive_power,
                     max_iter,
                     coinhsl,
+                    reactive_power_model,
                 ),
             ),
         )
@@ -328,6 +393,9 @@ class LoadScenariosFromAggProfile(LoadScenarioGeneratorBase):
     \end{cases}
     $$
 
+    When `reactive_power_model` is given, reactive power follows
+    `LinearReactivePower` instead.
+
     **Notes**
 
     - The upper bound `u` is automatically determined by gradually increasing the base load and solving the OPF until it fails.
@@ -346,6 +414,7 @@ class LoadScenariosFromAggProfile(LoadScenarioGeneratorBase):
         max_scaling_factor: float,
         step_size: float,
         start_scaling_factor: float,
+        reactive_power_model: Optional[LinearReactivePower] = None,
     ):
         """Initializes the load scenario generator.
 
@@ -357,7 +426,16 @@ class LoadScenariosFromAggProfile(LoadScenarioGeneratorBase):
             max_scaling_factor: Maximum scaling factor to try.
             step_size: Increment for scaling factor search.
             start_scaling_factor: Starting scaling factor.
+            reactive_power_model: Optional linear model of reactive demand. If None,
+                reactive power is scaled by the same global factor as active power.
+
+        Raises:
+            ValueError: If a reactive power model is given while reactive power is kept fixed.
         """
+        if reactive_power_model is not None and not change_reactive_power:
+            raise ValueError(
+                "reactive_power_model requires change_reactive_power to be true",
+            )
         self.agg_load_name = agg_load_name
         self.sigma = sigma
         self.change_reactive_power = change_reactive_power
@@ -365,6 +443,7 @@ class LoadScenariosFromAggProfile(LoadScenarioGeneratorBase):
         self.max_scaling_factor = max_scaling_factor
         self.step_size = step_size
         self.start_scaling_factor = start_scaling_factor
+        self.reactive_power_model = reactive_power_model
 
     def __call__(
         self,
@@ -407,6 +486,7 @@ class LoadScenariosFromAggProfile(LoadScenarioGeneratorBase):
             change_reactive_power=self.change_reactive_power,
             max_iter=max_iter,
             coinhsl=coinhsl,
+            reactive_power_model=self.reactive_power_model,
         )
 
         try:
@@ -470,9 +550,21 @@ class LoadScenariosFromAggProfile(LoadScenarioGeneratorBase):
                 size=profile_shape,
             )  # Add uniform noise
             load_profiles[:, :, 0] *= noise
-            del noise
 
-            if self.change_reactive_power:
+            model = self.reactive_power_model
+            if model is not None:
+                # q + sensitivity * (p / p_ref - 1), written in place to save memory
+                q_profiles = load_profiles[:, :, 1]
+                np.multiply(ref_curve, noise, out=q_profiles)
+                del noise
+                q_profiles -= 1
+                q_profiles *= model.sensitivity(p_mw_array, q_mvar_array)[:, np.newaxis]
+                q_profiles += q_mvar_array[:, np.newaxis]
+                noise = np.random.standard_normal(size=profile_shape)
+                noise *= model.noise_std * np.abs(p_mw_array)[:, np.newaxis]
+                q_profiles += noise
+            elif self.change_reactive_power:
+                del noise
                 np.multiply(
                     q_mvar_array[:, np.newaxis],
                     ref_curve,

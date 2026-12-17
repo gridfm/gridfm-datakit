@@ -66,6 +66,27 @@ class _LoadConfig(_ConfigModel):
     scenarios: _PositiveInt
 
 
+class _ProportionalReactivePowerConfig(_ConfigModel):
+    """Reactive demand scaled by the same global factor as active demand."""
+
+    type: Literal["proportional"]
+
+
+class _LinearReactivePowerConfig(_ConfigModel):
+    """Reactive demand that follows active demand linearly around the base case."""
+
+    type: Literal["linear"]
+    base_slope: float = 0.24
+    tan_phi_slope: float = 0.24
+    noise_std: _NonNegativeFloat = 0.052
+
+
+_ReactivePowerConfig = Annotated[
+    Union[_ProportionalReactivePowerConfig, _LinearReactivePowerConfig],
+    Field(discriminator="type"),
+]
+
+
 class _AggregatedProfileLoadConfig(_LoadConfig):
     """Configuration for aggregated-profile load scenarios."""
 
@@ -76,6 +97,7 @@ class _AggregatedProfileLoadConfig(_LoadConfig):
     max_scaling_factor: _PositiveFloat
     step_size: _PositiveFloat
     start_scaling_factor: _PositiveFloat
+    reactive_power_model: Optional[_ReactivePowerConfig] = None
 
     @model_validator(mode="after")
     def validate_scaling_bounds(self) -> "_AggregatedProfileLoadConfig":
@@ -83,6 +105,18 @@ class _AggregatedProfileLoadConfig(_LoadConfig):
         if self.start_scaling_factor > self.max_scaling_factor:
             raise ValueError(
                 "start_scaling_factor must be less than or equal to max_scaling_factor",
+            )
+        return self
+
+    @model_validator(mode="after")
+    def validate_reactive_power_model(self) -> "_AggregatedProfileLoadConfig":
+        """Reject a linear reactive model when reactive power is kept fixed."""
+        if (
+            isinstance(self.reactive_power_model, _LinearReactivePowerConfig)
+            and not self.change_reactive_power
+        ):
+            raise ValueError(
+                "reactive_power_model 'linear' requires change_reactive_power: true",
             )
         return self
 

@@ -14,6 +14,11 @@ This module provides functions and classes for generating load scenarios.
 ::: gridfm_datakit.perturbations.load_perturbation.LoadScenariosFromAggProfile
 
 
+### `LinearReactivePower`
+
+::: gridfm_datakit.perturbations.load_perturbation.LinearReactivePower
+
+
 ### `Powergraph`
 
 

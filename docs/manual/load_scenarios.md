@@ -18,6 +18,7 @@ The module provides two main perturbation strategies:
 | **Global scaling**          | ✅ Yes                        | ✅ Yes                        |
 | **Local (per-load) scaling**| ✅ Yes (via noise)            | ❌ No                         |
 | **Reactive power perturbed**| ✅ Optional                   | ❌ No                         |
+| **Linear reactive model**   | ✅ Optional                   | ❌ No                         |
 | **Interpolation**           | ✅ Yes                        | ✅ Yes                        |
 | **Use of real profile data**| ✅ Yes                        | ✅ Yes                        |
 
@@ -80,6 +81,43 @@ $$
 - The lower bound `l` is computed as a relative percentage (1-`global_range`) of `u`.
 
 - Noise helps simulate local variability across loads within a global trend.
+
+#### Linear reactive power model (optional)
+
+By default, reactive power is scaled by the same global factor as active power. Each load then stays in a narrow band around its base value, never changes sign, and stays at zero if it is zero in the case file.
+
+With `reactive_power_model.type: linear`, active power is generated as above and reactive power follows it linearly around the base case:
+
+$$
+\tilde{q}_i^k = q_i + \left(a + b \, \frac{q_i}{p_i}\right)\left(\tilde{p}_i^k - p_i\right) + s \, |p_i| \, z_i^k, \qquad z_i^k \sim \mathcal{N}(0, 1)
+$$
+
+where $a$ is `base_slope`, $b$ is `tan_phi_slope` and $s$ is `noise_std`. The search for $u$ uses the same relation without the noise.
+
+```yaml
+load:
+  generator: "agg_load_profile"
+  change_reactive_power: true # required by the linear model
+  # ... other agg_load_profile parameters
+  reactive_power_model:
+    type: "linear" # options: proportional (default), linear
+    base_slope: 0.24
+    tan_phi_slope: 0.24
+    noise_std: 0.052
+```
+
+The default coefficients depend on the dataset they were fitted on: the half-hourly active and reactive power metered in 2024 at 120 grid exit points of the New Zealand transmission grid ([EMI datasets](https://www.emi.ea.govt.nz/Wholesale/Datasets/Metered_data)). They are a starting point, not universal values, and another grid would give different ones. Refit them if you have measurements of your own grid.
+
+| Parameter | Default | 95% interval | How it was obtained |
+|---|---|---|---|
+| `base_slope` | 0.24 | 0.22 to 0.27 | Intercept of a linear fit of the slope of each point on its mean $q/p$ |
+| `tan_phi_slope` | 0.24 | 0.04 to 0.50 | Slope of that same fit |
+| `noise_std` | 0.052 | 0.048 to 0.056 | Median over points of the residual standard deviation of $q$, divided by the mean $p$ |
+
+The intervals come from resampling the 120 points. They describe the uncertainty within this dataset, not the differences between grids.
+
+- `tan_phi_slope` is the least reliable coefficient. Only 8 of the 120 points have a mean $q/p$ above 0.25, and without them the fit gives 0.09. The mean $q/p$ explains only 13% of the variance of the slope between points.
+- The noise is independent across loads and scenarios, whereas measured reactive power changes slowly and is correlated between loads. Consecutive scenarios are not a realistic reactive power time series.
 
 Sample config parameters:
 
