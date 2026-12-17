@@ -26,7 +26,7 @@ from gridfm_datakit.process.solvers import (
     run_pf,
 )
 from gridfm_datakit.utils.idx_brch import BR_B, BR_R, BR_X, RATE_A
-from gridfm_datakit.utils.idx_bus import BUS_TYPE, PD, PV, QD, REF, VA, VM
+from gridfm_datakit.utils.idx_bus import BS, BUS_TYPE, GS, PD, PV, QD, REF, VA, VM
 from gridfm_datakit.utils.idx_cost import COST
 from gridfm_datakit.utils.idx_gen import GEN_BUS, PG, VG
 
@@ -194,6 +194,62 @@ def test_solver_results_match_file_path(net, jl):
             rtol=1e-8,
             atol=1e-10,
         )
+
+
+def _shunts_by_bus(d):
+    """Per-bus (gs, bs) sums over the in-service shunts of a data dict."""
+    out = {}
+    for shunt in d.get("shunt", {}).values():
+        if int(shunt["status"]) == 0:
+            continue
+        acc = out.setdefault(int(shunt["shunt_bus"]), [0.0, 0.0])
+        acc[0] += float(shunt["gs"])
+        acc[1] += float(shunt["bs"])
+    return out
+
+
+def _assert_shunts_match(data, ref):
+    got, want = _shunts_by_bus(data), _shunts_by_bus(ref)
+    for bus in set(got) | set(want):
+        g = got.get(bus, (0.0, 0.0))
+        w = want.get(bus, (0.0, 0.0))
+        assert np.allclose(g, w, rtol=1e-12, atol=1e-15), f"shunt bus {bus}: {g} vs {w}"
+
+
+def test_shunt_values_match_fresh_parse(net, jl):
+    """GS/BS of the bus table reach PowerModels, including buses without a base shunt."""
+    shunted = np.where((net.buses[:, BS] != 0) | (net.buses[:, GS] != 0))[0]
+    plain = np.where((net.buses[:, BS] == 0) & (net.buses[:, GS] == 0))[0]
+    assert len(shunted) > 0 and len(plain) > 0
+
+    mutated = copy.deepcopy(net)
+    mutated.buses[shunted[0], BS] = 7.5
+    mutated.buses[plain[0], BS] = -4.0
+    mutated.buses[plain[0], GS] = 0.3
+    _assert_shunts_match(_julia_pm_data(mutated, jl), parse_reference(mutated, jl))
+
+    # switching the new shunt back off must not leave a stale value behind
+    restored = copy.deepcopy(net)
+    _assert_shunts_match(_julia_pm_data(restored, jl), parse_reference(restored, jl))
+
+
+def test_shunt_change_moves_solver_results_like_file_path(net, jl):
+    mutated = copy.deepcopy(net)
+    plain = np.where((net.buses[:, BS] == 0) & (net.buses[:, GS] == 0))[0]
+    mutated.buses[plain[-1], BS] = 25.0
+
+    res = run_opf(mutated, jl)
+    base = run_opf(net, jl)
+    with tempfile.NamedTemporaryFile(mode="w", suffix=".m", delete=False) as f:
+        path = f.name
+    try:
+        mutated.to_mpc(path)
+        ref = jl.run_opf(path)
+    finally:
+        os.unlink(path)
+
+    assert np.isclose(res["objective"], ref["objective"], rtol=1e-8)
+    assert not np.isclose(res["objective"], base["objective"], rtol=1e-10)
 
 
 def test_branch_limit_change_forces_reparse(net, jl):

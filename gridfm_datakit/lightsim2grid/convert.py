@@ -211,14 +211,7 @@ def update_lightsim2grid(
     if converted is None or not _same_structure(net, converted.state):
         return to_lightsim2grid(net)
 
-    ls_net, mapping, old = converted.ls_net, converted.mapping_l2g, converted.state
-    try:
-        _update_in_place(ls_net, net, mapping, old)
-    except AttributeError:
-        # a released lightsim2grid without update_powerlines_parameters /
-        # update_trafos_parameters: half-updated, nothing about the LSGrid can
-        # be trusted anymore, fall back to rebuilding it from scratch
-        return to_lightsim2grid(net)
+    _update_in_place(converted.ls_net, net, converted.mapping_l2g, converted.state)
     return converted
 
 
@@ -255,8 +248,7 @@ def _update_in_place(
 
     Only the parameters that :func:`_same_structure` allows to change are handled:
     branch impedances, admittances and statuses, generator statuses and set points,
-    and loads. ``old`` is updated with the new values at the end, and is left
-    untouched if an exception is raised before that (the caller then rebuilds).
+    and loads. ``old`` is updated with the new values at the end.
 
     Args:
         ls_net: The lightsim2grid LSGrid to update.
@@ -266,15 +258,12 @@ def _update_in_place(
     """
     branch = net.branches[:, [BR_R, BR_X, BR_B, BR_STATUS]]
 
-    # series impedance and charging admittance (the LSGrid has no per-element setter).
-    # The update method is looked up only when needed: a released lightsim2grid does not
-    # have it, and only a change of these parameters has to fall back to a rebuild.
-    for rows, update_name, split_b in (
-        (mapping.line_rows, "update_powerlines_parameters", True),
-        (mapping.trafo_rows, "update_trafos_parameters", False),
+    # series impedance and charging admittance (the LSGrid has no per-element setter)
+    for rows, update, split_b in (
+        (mapping.line_rows, ls_net.update_powerlines_parameters, True),
+        (mapping.trafo_rows, ls_net.update_trafos_parameters, False),
     ):
         if rows.size and not np.array_equal(branch[rows, :3], old["branch"][rows, :3]):
-            update = getattr(ls_net, update_name)
             r, x, b = branch[rows, 0], branch[rows, 1], 1j * branch[rows, 2]
             if split_b:  # a line: the charging is split in two halves
                 update(r, x, b / 2, b / 2)
