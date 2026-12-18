@@ -69,14 +69,6 @@ def build_p2g_maps(
     all perturbed scenarios, because perturbations preserve element identity
     and row ordering.
 
-    pypowsybl 1.16 exports a disconnected branch out of service, between the
-    buses its ends would connect to.  Older releases leave it out, and no
-    release writes a branch with an end on a bus it skips.  The branch map
-    walks lines, then 2-winding transformers, along the export rows.  A
-    disconnected branch takes the next row only if that row is out of service
-    with its ends, and a connected branch whose row has other end buses
-    raises ``ValueError``.
-
     Parameters
     ----------
     network:
@@ -124,42 +116,14 @@ def build_p2g_maps(
         if tag >= 1
     }
 
+    _check_rows(pp_net, mpc, map_bus_p2g, map_gen_p2g)
+
     # -------------------------------------------------------------------------
     # 2. Branch map - the rows of the MATPOWER export, in pypowsybl order
     # -------------------------------------------------------------------------
-    bb_bus = pp_net.get_bus_breaker_view_buses(attributes=["bus_id"])["bus_id"]
-    ends = ["bus1_id", "bus2_id", "bus_breaker_bus1_id", "bus_breaker_bus2_id"]
-    in_service = set(network.idx_branches_in_service.tolist())
-    row = 0
-    map_branch_p2g: Dict[str, int] = {}
-    for df in (
-        pp_net.get_lines(attributes=ends),
-        pp_net.get_2_windings_transformers(attributes=ends),
-    ):
-        for pp_branch_id, bus1, bus2, bb1, bb2 in df.itertuples():
-            buses = [
-                map_bus_p2g.get(bus or bb_bus.get(bb, ""))
-                for bus, bb in ((bus1, bb1), (bus2, bb2))
-            ]
-            if None in buses:
-                continue
-            same_ends = row < network.branches.shape[0] and sorted(
-                network.branches[row, [F_BUS, T_BUS]],
-            ) == sorted(buses)
-            connected = bool(bus1 and bus2)
-            if connected and not same_ends:
-                _check_rows(pp_net, mpc, map_bus_p2g, map_gen_p2g)
-                raise ValueError(
-                    f"MATPOWER branch row {row} does not describe pypowsybl branch {pp_branch_id}",
-                )
-            if connected or (same_ends and row not in in_service):
-                map_branch_p2g[pp_branch_id] = row
-                row += 1
-
-    _check_rows(pp_net, mpc, map_bus_p2g, map_gen_p2g)
     return MappingP2G(
         bus=map_bus_p2g,
-        branch=map_branch_p2g,
+        branch=_branch_rows(network, pp_net, map_bus_p2g),
         gen=map_gen_p2g,
         reverse_bus_index_mapping={
             int(row): int(orig)
@@ -343,6 +307,51 @@ def _bus_ids(pp_net, bus_names) -> List[Optional[str]]:
         return None
 
     return [pick(str(name[0]) if np.size(name) else "") for name in bus_names.ravel()]
+
+
+def _branch_rows(
+    network: Network,
+    pp_net,
+    map_bus_p2g: Dict[str, float],
+) -> Dict[str, int]:
+    """Pair each pypowsybl branch with its row of the export.
+
+    pypowsybl 1.16 exports a disconnected branch out of service, between the
+    buses its ends would connect to.  Older releases leave it out, and no
+    release writes a branch with an end on a bus it skips.  The branch map
+    walks lines, then 2-winding transformers, along the export rows.  A
+    disconnected branch takes the next row only if that row is out of service
+    with its ends, and a connected branch whose row has other end buses
+    raises ``ValueError``.
+    """
+    bb_bus = pp_net.get_bus_breaker_view_buses(attributes=["bus_id"])["bus_id"]
+    ends = ["bus1_id", "bus2_id", "bus_breaker_bus1_id", "bus_breaker_bus2_id"]
+    in_service = set(network.idx_branches_in_service.tolist())
+    row = 0
+    map_branch_p2g: Dict[str, int] = {}
+    for df in (
+        pp_net.get_lines(attributes=ends),
+        pp_net.get_2_windings_transformers(attributes=ends),
+    ):
+        for pp_branch_id, bus1, bus2, bb1, bb2 in df.itertuples():
+            buses = [
+                map_bus_p2g.get(bus or bb_bus.get(bb, ""))
+                for bus, bb in ((bus1, bb1), (bus2, bb2))
+            ]
+            if None in buses:
+                continue
+            same_ends = row < network.branches.shape[0] and sorted(
+                network.branches[row, [F_BUS, T_BUS]],
+            ) == sorted(buses)
+            connected = bool(bus1 and bus2)
+            if connected and not same_ends:
+                raise ValueError(
+                    f"MATPOWER branch row {row} does not describe pypowsybl branch {pp_branch_id}",
+                )
+            if connected or (same_ends and row not in in_service):
+                map_branch_p2g[pp_branch_id] = row
+                row += 1
+    return map_branch_p2g
 
 
 def _check_rows(pp_net, mpc, map_bus_p2g, map_gen_p2g) -> None:
