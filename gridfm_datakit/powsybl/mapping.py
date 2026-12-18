@@ -324,8 +324,8 @@ def _branch_rows(
     node-breaker voltage level has no bus in pypowsybl, and the export puts
     it on a bus of that voltage level, so it matches any of them.  A
     disconnected branch takes the next row only if that row is out of service
-    with its ends, and a connected branch whose row has other end buses
-    raises ``ValueError``.
+    with its ends, and a connected branch whose row is out of service or has
+    other end buses raises ``ValueError``.
     """
     bb_bus = pp_net.get_bus_breaker_view_buses(attributes=["bus_id"])["bus_id"]
     topology = pp_net.get_voltage_levels(attributes=["topology_kind"])["topology_kind"]
@@ -366,7 +366,7 @@ def _branch_rows(
                 and network.branches[row, T_BUS] in rows2
             )
             connected = bool(bus1 and bus2)
-            if connected and not same_ends:
+            if connected and not (same_ends and row in in_service):
                 raise ValueError(
                     f"MATPOWER branch row {row} does not describe pypowsybl branch {pp_branch_id}",
                 )

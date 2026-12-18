@@ -121,6 +121,17 @@ def test_branch_row_of_another_branch_raises():
         powsybl.build_p2g_maps(net, pp_net)
 
 
+def test_out_of_service_row_of_a_connected_branch_raises():
+    """A connected branch refuses a row written out of service."""
+    import pypowsybl as pp
+
+    pp_net = pp.network.create_ieee14()
+    net = powsybl.from_powsybl(pp_net)
+    net.branches[0, BR_STATUS] = 0
+    with pytest.raises(ValueError, match="does not describe pypowsybl branch"):
+        powsybl.build_p2g_maps(net, pp_net)
+
+
 def _assert_rows_follow_ends(net, pp_net, mapping, skip):
     ends = pp_net.get_branches()[["bus1_id", "bus2_id"]]
     for pp_branch_id, row in mapping.branch.items():
