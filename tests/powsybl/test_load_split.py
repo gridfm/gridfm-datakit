@@ -86,3 +86,22 @@ class TestSeveralLoadsOnOneBus:
                 after[column] / after[column].sum(),
                 before[column] / before[column].sum(),
             )
+
+    def test_update_splits_the_load_of_a_bus_without_load_equally(self):
+        import pypowsybl as pp
+
+        pp_net = pp.network.create_ieee14()
+        pp_net.create_loads(
+            id=["B7-L1", "B7-L2"],
+            voltage_level_id=["VL7", "VL7"],
+            bus_id=["B7", "B7"],
+            p0=[0.0, 0.0],
+            q0=[0.0, 0.0],
+        )
+        net = powsybl.from_powsybl(pp_net)
+        mapping = powsybl.build_p2g_maps(net, pp_net)
+        net.buses[int(mapping.bus["VL7_0"]), [PD, QD]] = [12.0, 4.0]
+        update_powsybl(pp_net, net, mapping)
+        pp_net.per_unit = False
+        after = pp_net.get_loads().loc[["B7-L1", "B7-L2"], ["p0", "q0"]]
+        assert np.allclose(after, [[6.0, 2.0], [6.0, 2.0]])
