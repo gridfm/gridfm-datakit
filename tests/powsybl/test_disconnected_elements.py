@@ -119,3 +119,99 @@ def test_branch_row_of_another_branch_raises():
     net.branches[[0, 5]] = net.branches[[5, 0]]
     with pytest.raises(ValueError, match="does not describe pypowsybl branch"):
         powsybl.build_p2g_maps(net, pp_net)
+
+
+def test_out_of_service_row_of_a_connected_branch_raises():
+    """A connected branch refuses a row written out of service."""
+    import pypowsybl as pp
+
+    pp_net = pp.network.create_ieee14()
+    net = powsybl.from_powsybl(pp_net)
+    net.branches[0, BR_STATUS] = 0
+    with pytest.raises(ValueError, match="does not describe pypowsybl branch"):
+        powsybl.build_p2g_maps(net, pp_net)
+
+
+def _assert_rows_follow_ends(net, pp_net, mapping, skip):
+    ends = pp_net.get_branches()[["bus1_id", "bus2_id"]]
+    for pp_branch_id, row in mapping.branch.items():
+        if pp_branch_id != skip:
+            bus1, bus2 = ends.loc[pp_branch_id]
+            assert int(mapping.bus[bus1]) == int(net.branches[row, F_BUS])
+            assert int(mapping.bus[bus2]) == int(net.branches[row, T_BUS])
+
+
+@pytest.mark.parametrize(
+    ("branch", "side"),
+    [
+        pytest.param("NO_N_1", None, id="line-before-its-parallel-twin"),
+        pytest.param("NO_N_2", 1, id="line-after-its-parallel-twin-open-at-end-1"),
+        pytest.param("S_SO_1", 2, id="line-open-at-end-2"),
+        pytest.param("SE_NE_2", None, id="last-line"),
+        pytest.param("NE_NO_1", None, id="transformer-last-branch"),
+        pytest.param("NE_NO_1", 1, id="transformer-open-at-end-1"),
+        pytest.param("NE_NO_1", 2, id="transformer-open-at-end-2"),
+    ],
+)
+def test_node_breaker_branch_with_an_open_end(branch, side):
+    """An open end of a node-breaker branch shifts no row."""
+    import pypowsybl as pp
+
+    pp_net = pp.network.create_metrix_tutorial_six_buses_network()
+    if side is None:
+        pp_net.disconnect(branch)
+    else:
+        pp_net.update_branches(id=branch, **{f"connected{side}": False})
+    net = powsybl.from_powsybl(pp_net)
+    mapping = powsybl.build_p2g_maps(net, pp_net)
+    assert sorted(mapping.branch.values()) == list(range(net.branches.shape[0]))
+    _assert_rows_follow_ends(net, pp_net, mapping, skip=branch)
+    if branch in mapping.branch:
+        assert net.branches[mapping.branch[branch], BR_STATUS] == 0
+    pf_metadata = pp.loadflow.run_ac(pp_net, powsybl.get_default_lf_params())
+    res = powsybl.get_pf_res(pp_net, 0.0, pf_metadata, mapping)
+    assert len(res["solution"]["branch"]) == net.branches.shape[0]
+
+
+@pytest.mark.parametrize("open_tie_line", [None, "NHV1_NHV2_1"])
+def test_tie_lines_take_their_rows(open_tie_line):
+    """The export writes tie lines between the lines and the transformers."""
+    import pypowsybl as pp
+
+    pp_net = pp.network.create_eurostag_tutorial_example1_with_tie_lines_and_areas()
+    if open_tie_line:
+        pp_net.update_branches(id=open_tie_line, connected1=False, connected2=False)
+    net = powsybl.from_powsybl(pp_net)
+    mapping = powsybl.build_p2g_maps(net, pp_net)
+    assert sorted(mapping.branch.values()) == list(range(net.branches.shape[0]))
+    _assert_rows_follow_ends(net, pp_net, mapping, skip=open_tie_line)
+    update_powsybl(pp_net, net, mapping)
+    pf_metadata = pp.loadflow.run_ac(pp_net, powsybl.get_default_lf_params())
+    res = powsybl.get_pf_res(pp_net, 0.0, pf_metadata, mapping)
+    assert len(res["solution"]["branch"]) == net.branches.shape[0]
+
+
+def test_branch_with_both_ends_on_one_bus_has_no_row():
+    """The export leaves out a line between two coupled busbar sections."""
+    import pypowsybl as pp
+
+    pp_net = pp.network.create_metrix_tutorial_six_buses_network()
+    pp.network.create_line_bays(
+        pp_net,
+        id="S_LOOP",
+        r=1.0,
+        x=10.0,
+        g1=0.0,
+        b1=0.0,
+        g2=0.0,
+        b2=0.0,
+        bus_or_busbar_section_id_1="SS1_1",
+        position_order_1=200,
+        bus_or_busbar_section_id_2="SS1_mnv",
+        position_order_2=210,
+    )
+    net = powsybl.from_powsybl(pp_net)
+    mapping = powsybl.build_p2g_maps(net, pp_net)
+    assert "S_LOOP" not in mapping.branch
+    assert sorted(mapping.branch.values()) == list(range(net.branches.shape[0]))
+    _assert_rows_follow_ends(net, pp_net, mapping, skip=None)
