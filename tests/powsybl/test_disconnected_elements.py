@@ -119,3 +119,44 @@ def test_branch_row_of_another_branch_raises():
     net.branches[[0, 5]] = net.branches[[5, 0]]
     with pytest.raises(ValueError, match="does not describe pypowsybl branch"):
         powsybl.build_p2g_maps(net, pp_net)
+
+
+def _assert_rows_follow_ends(net, pp_net, mapping, skip):
+    ends = pp_net.get_branches()[["bus1_id", "bus2_id"]]
+    for pp_branch_id, row in mapping.branch.items():
+        if pp_branch_id != skip:
+            bus1, bus2 = ends.loc[pp_branch_id]
+            assert int(mapping.bus[bus1]) == int(net.branches[row, F_BUS])
+            assert int(mapping.bus[bus2]) == int(net.branches[row, T_BUS])
+
+
+@pytest.mark.parametrize(
+    ("branch", "side"),
+    [
+        pytest.param("NO_N_1", None, id="line-before-its-parallel-twin"),
+        pytest.param("NO_N_2", 1, id="line-after-its-parallel-twin-open-at-end-1"),
+        pytest.param("S_SO_1", 2, id="line-open-at-end-2"),
+        pytest.param("SE_NE_2", None, id="last-line"),
+        pytest.param("NE_NO_1", None, id="transformer-last-branch"),
+        pytest.param("NE_NO_1", 1, id="transformer-open-at-end-1"),
+        pytest.param("NE_NO_1", 2, id="transformer-open-at-end-2"),
+    ],
+)
+def test_node_breaker_branch_with_an_open_end(branch, side):
+    """An open end of a node-breaker branch shifts no row."""
+    import pypowsybl as pp
+
+    pp_net = pp.network.create_metrix_tutorial_six_buses_network()
+    if side is None:
+        pp_net.disconnect(branch)
+    else:
+        pp_net.update_branches(id=branch, **{f"connected{side}": False})
+    net = powsybl.from_powsybl(pp_net)
+    mapping = powsybl.build_p2g_maps(net, pp_net)
+    assert sorted(mapping.branch.values()) == list(range(net.branches.shape[0]))
+    _assert_rows_follow_ends(net, pp_net, mapping, skip=branch)
+    if branch in mapping.branch:
+        assert net.branches[mapping.branch[branch], BR_STATUS] == 0
+    pf_metadata = pp.loadflow.run_ac(pp_net, powsybl.get_default_lf_params())
+    res = powsybl.get_pf_res(pp_net, 0.0, pf_metadata, mapping)
+    assert len(res["solution"]["branch"]) == net.branches.shape[0]

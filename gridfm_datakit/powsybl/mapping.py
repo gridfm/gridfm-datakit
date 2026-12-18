@@ -319,13 +319,36 @@ def _branch_rows(
     pypowsybl 1.16 exports a disconnected branch out of service, between the
     buses its ends would connect to.  Older releases leave it out, and no
     release writes a branch with an end on a bus it skips.  The branch map
-    walks lines, then 2-winding transformers, along the export rows.  A
+    walks lines, then 2-winding transformers, along the export rows, whose
+    from and to buses are the buses of ends 1 and 2.  An open end of a
+    node-breaker voltage level has no bus in pypowsybl, and the export puts
+    it on a bus of that voltage level, so it matches any of them.  A
     disconnected branch takes the next row only if that row is out of service
     with its ends, and a connected branch whose row has other end buses
     raises ``ValueError``.
     """
     bb_bus = pp_net.get_bus_breaker_view_buses(attributes=["bus_id"])["bus_id"]
-    ends = ["bus1_id", "bus2_id", "bus_breaker_bus1_id", "bus_breaker_bus2_id"]
+    topology = pp_net.get_voltage_levels(attributes=["topology_kind"])["topology_kind"]
+    buses = pp_net.get_buses(attributes=["voltage_level_id"])["voltage_level_id"]
+    open_end_rows: Dict[str, set] = {}
+    for pp_bus_id, vl in buses.items():
+        if pp_bus_id in map_bus_p2g and topology[vl] == "NODE_BREAKER":
+            open_end_rows.setdefault(vl, set()).add(map_bus_p2g[pp_bus_id])
+
+    def end_rows(bus: str, bb: str, vl: str) -> set:
+        pp_bus_id = bus or bb_bus.get(bb, "")
+        if not pp_bus_id:
+            return open_end_rows.get(vl, set())
+        return {map_bus_p2g[pp_bus_id]} if pp_bus_id in map_bus_p2g else set()
+
+    ends = [
+        "bus1_id",
+        "bus2_id",
+        "bus_breaker_bus1_id",
+        "bus_breaker_bus2_id",
+        "voltage_level1_id",
+        "voltage_level2_id",
+    ]
     in_service = set(network.idx_branches_in_service.tolist())
     row = 0
     map_branch_p2g: Dict[str, int] = {}
@@ -333,16 +356,15 @@ def _branch_rows(
         pp_net.get_lines(attributes=ends),
         pp_net.get_2_windings_transformers(attributes=ends),
     ):
-        for pp_branch_id, bus1, bus2, bb1, bb2 in df.itertuples():
-            buses = [
-                map_bus_p2g.get(bus or bb_bus.get(bb, ""))
-                for bus, bb in ((bus1, bb1), (bus2, bb2))
-            ]
-            if None in buses:
+        for pp_branch_id, bus1, bus2, bb1, bb2, vl1, vl2 in df.itertuples():
+            rows1, rows2 = end_rows(bus1, bb1, vl1), end_rows(bus2, bb2, vl2)
+            if not (rows1 and rows2):
                 continue
-            same_ends = row < network.branches.shape[0] and sorted(
-                network.branches[row, [F_BUS, T_BUS]],
-            ) == sorted(buses)
+            same_ends = (
+                row < network.branches.shape[0]
+                and network.branches[row, F_BUS] in rows1
+                and network.branches[row, T_BUS] in rows2
+            )
             connected = bool(bus1 and bus2)
             if connected and not same_ends:
                 raise ValueError(
