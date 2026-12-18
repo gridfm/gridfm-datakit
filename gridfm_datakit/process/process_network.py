@@ -6,6 +6,7 @@ running power flow calculations, and generating perturbed scenarios
 for data generation purposes.
 """
 
+import json
 import os
 import time
 import traceback
@@ -16,9 +17,11 @@ import numpy as np
 
 import gridfm_datakit.lightsim2grid as lightsim2grid
 import gridfm_datakit.powsybl as powsybl
+from gridfm_datakit.config import CoinHSLConfig
 from gridfm_datakit.network import Network, branch_vectors, makeYbus
 from gridfm_datakit.perturbations.admittance_perturbation import AdmittanceGenerator
 from gridfm_datakit.perturbations.generator_perturbation import GenerationGenerator
+from gridfm_datakit.perturbations.shunt_perturbation import ShuntGenerator
 from gridfm_datakit.perturbations.topology_perturbation import TopologyGenerator
 from gridfm_datakit.process.solvers import run_dcopf, run_dcpf, run_opf, run_pf
 from gridfm_datakit.utils.column_names import (
@@ -75,6 +78,7 @@ def init_julia(
     print_level: Optional[int] = None,
     output: Optional[SolverOutputConfig] = None,
     opf_formulation: str = "polar",
+    coinhsl: Optional[Dict[str, Any]] = None,
 ) -> Any:
     """Initialize Julia interface with PowerModels.jl.
 
@@ -94,17 +98,29 @@ def init_julia(
         opf_formulation: AC OPF coordinate formulation. ``"polar"`` preserves
             the historical formulation; ``"rectangular"`` uses ACR coordinates
             with starts from the current network state and is often faster.
+        coinhsl: Optional mapping with ``enabled``, ``linear_solver``, and
+            ``hsllib``. Applies to all Ipopt solves; disabled by default.
 
     Returns:
         Julia interface object for running power flow calculations.
 
     Raises:
+        ValueError: If the OPF formulation or CoinHSL settings are invalid.
         RuntimeError: If Julia initialization fails.
     """
     if opf_formulation not in ("polar", "rectangular"):
         raise ValueError(
             "opf_formulation must be 'polar' or 'rectangular', "
             f"got {opf_formulation!r}",
+        )
+
+    hsl = CoinHSLConfig.model_validate({} if coinhsl is None else coinhsl)
+    coinhsl_options = ""
+    if hsl.enabled:
+        # JSON quoting escapes paths; additionally escape Julia interpolation.
+        library_literal = json.dumps(hsl.hsllib, ensure_ascii=False).replace("$", "\\$")
+        coinhsl_options = (
+            f'"linear_solver" => "{hsl.linear_solver}",\n"hsllib" => {library_literal},'
         )
 
     if output is None:
@@ -241,6 +257,7 @@ def init_julia(
                     "tol" => 1e-6,
                     "print_level" => {print_level},
                     "max_iter" => {max_iter},
+                    {coinhsl_options}
                 ),
             )
             result["runtime"] = time() - start_time
@@ -263,6 +280,7 @@ def init_julia(
                         "tol" => 1e-6,
                         "print_level" => {print_level},
                         "max_iter" => {max_iter},
+                        {coinhsl_options}
                     );
                     solution_processors=[sol_data_model!],
                 )
@@ -299,6 +317,7 @@ def init_julia(
                     "tol" => 1e-6,
                     "print_level" => {},
                     "max_iter" => {},
+                    {coinhsl_options}
                 ),
             )
             end_time = time()  # record end time
@@ -306,7 +325,7 @@ def init_julia(
             result["solution"]["pf"] = false
             return result
         end
-        """.format(print_level, dc_iter),
+        """.format(print_level, dc_iter, coinhsl_options=coinhsl_options),
         )
 
         jl.seval("const run_dcopf = _run_dcopf_core")
@@ -373,6 +392,7 @@ def init_julia(
                         "tol" => 1e-6,
                         "print_level" => {},
                         "max_iter" => {},
+                        {coinhsl_options}
                     ),
                 )
             finally
@@ -391,7 +411,7 @@ def init_julia(
             return result
         end
         _run_pf_core(case_file) = run_pf_data(PowerModels.parse_file(case_file))
-        """.format(print_level, max_iter),
+        """.format(print_level, max_iter, coinhsl_options=coinhsl_options),
         )
 
         jl.seval("const run_pf = _run_pf_core")
@@ -407,6 +427,7 @@ def init_julia(
                     "tol" => 1e-6,
                     "print_level" => {},
                     "max_iter" => {},
+                    {coinhsl_options}
                 ),
             )
 
@@ -422,7 +443,7 @@ def init_julia(
             return result
         end
         _run_dcpf_core(case_file) = run_dcpf_data(PowerModels.parse_file(case_file))
-        """.format(print_level, dc_iter),
+        """.format(print_level, dc_iter, coinhsl_options=coinhsl_options),
         )
 
         jl.seval("const run_dcpf = _run_dcpf_core")
@@ -437,7 +458,9 @@ def init_julia(
         # mutates fields the pipeline never changes between solves, so the
         # base parse covers them (verified in tests/test_pm_data_path.py).
         # A zero-pd load component is materialized for every bus so any load
-        # scenario can be applied without re-parsing.
+        # scenario can be applied without re-parsing. Shunts are keyed by bus
+        # too; a shunt component is added the first time a bus without one in
+        # the parsed case gets a nonzero GS or BS.
         jl.seval("""
         function _gfm_init_base(case_file)
             data = PowerModels.parse_file(case_file)
@@ -456,20 +479,26 @@ def init_julia(
                     next += 1
                 end
             end
+            bus_shunt = Dict{Int,String}()
+            for (k, s) in get!(data, "shunt", Dict{String,Any}())
+                bus_shunt[s["shunt_bus"]] = k
+            end
             global _GFM_BASE = data
             global _GFM_WORK = deepcopy(data)
             global _GFM_BUS_LOAD = bus_load
+            global _GFM_BUS_SHUNT = bus_shunt
             return nothing
         end
 
         function _gfm_state(bus_ids, bus_type, pd, qd, vm, va_deg,
                             pg, qg, vg, gen_status, cost,
-                            br_status, br_r, br_x, br_b)
+                            br_status, br_r, br_x, br_b, gs, bs)
             # One worker executes solves serially, so reset and reuse a single
             # work dictionary instead of deep-copying the full parsed network
             # for every PF/OPF call.
             d = _GFM_WORK
             mva = d["baseMVA"]
+            shunts = d["shunt"]
             for r in eachindex(bus_ids)
                 bi = Int(bus_ids[r])
                 b = d["bus"][string(bi)]
@@ -479,6 +508,20 @@ def init_julia(
                 l = d["load"][_GFM_BUS_LOAD[bi]]
                 l["pd"] = Float64(pd[r]) / mva
                 l["qd"] = Float64(qd[r]) / mva
+                g_sh = Float64(gs[r]) / mva
+                b_sh = Float64(bs[r]) / mva
+                sk = get(_GFM_BUS_SHUNT, bi, nothing)
+                if sk !== nothing
+                    s = shunts[sk]
+                    s["gs"] = g_sh
+                    s["bs"] = b_sh
+                elseif g_sh != 0.0 || b_sh != 0.0
+                    idx = isempty(shunts) ? 1 : maximum(parse(Int, k) for k in keys(shunts)) + 1
+                    shunts[string(idx)] = Dict{String,Any}(
+                        "source_id" => Any["bus", bi], "shunt_bus" => bi,
+                        "status" => 1, "gs" => g_sh, "bs" => b_sh, "index" => idx)
+                    _GFM_BUS_SHUNT[bi] = string(idx)
+                end
             end
             ncost = size(cost, 2)
             for i in axes(cost, 1)
@@ -1051,11 +1094,12 @@ def process_scenario_pf_mode(
     *,
     meta: Optional[Dict] = None,
     scenario_data_index: Optional[int] = None,
+    shunt_generator: Optional[ShuntGenerator] = None,
 ) -> List[np.ndarray]:
     """Processes a load scenario in PF mode.
 
     In PF mode, OPF is run first to get generator setpoints, then topology
-    perturbations are applied. This can lead to constraint violations (overloads,
+    and shunt perturbations are applied. This can lead to constraint violations (overloads,
     voltage violations) since the setpoints are not re-optimized for the new topology.
 
     Parameters
@@ -1103,6 +1147,10 @@ def process_scenario_pf_mode(
     scenario_data_index:
         Optional local index into a sliced ``scenarios`` tensor. Defaults to
         ``scenario_index`` for callers that pass the full tensor.
+    shunt_generator:
+        Generator for shunt perturbations, applied after the OPF to every
+        topology variant, with one draw per variant. None (the default)
+        leaves the shunts unchanged.
 
     Returns
     -------
@@ -1135,7 +1183,7 @@ def process_scenario_pf_mode(
     try:
         res = run_opf(net, jl)
     except Exception as e:
-        with open(error_log_file, "a") as f:
+        with open(error_log_file, "a", encoding="utf-8") as f:
             f.write(
                 f"Caught an exception at scenario {scenario_index} in run_opf function: {e}\n",
             )
@@ -1145,6 +1193,12 @@ def process_scenario_pf_mode(
 
     # Generate perturbed topologies
     perturbations = topology_generator.generate(net_pf)
+
+    # Apply shunt perturbations to every topology variant. Like the topology
+    # perturbation, they model a post-OPF change (e.g. corrective switching),
+    # so the OPF set-points are computed with the base shunts.
+    if shunt_generator is not None:
+        perturbations = shunt_generator.generate(perturbations)
 
     if pf_solver == "powsybl":
         powsybl.check_powsybl_available()
@@ -1168,14 +1222,14 @@ def process_scenario_pf_mode(
                     res_dcpf = run_dcpf(perturbation, jl, fast=dcpf_fast)
 
                 except Exception as e:
-                    with open(error_log_file, "a") as f:
+                    with open(error_log_file, "a", encoding="utf-8") as f:
                         f.write(
                             f"Caught an exception at scenario {scenario_index} when solving dcpf function: {e}\n",
                         )
             try:
                 res = run_pf(perturbation, jl, fast=pf_fast)
             except Exception as e:
-                with open(error_log_file, "a") as f:
+                with open(error_log_file, "a", encoding="utf-8") as f:
                     f.write(
                         f"Caught an exception at scenario {scenario_index} when solving in run_pf function: {e}\n",
                     )
@@ -1192,7 +1246,7 @@ def process_scenario_pf_mode(
                 if meta is not None:
                     meta["ls_converted"] = converted
             except Exception as e:
-                with open(error_log_file, "a") as f:
+                with open(error_log_file, "a", encoding="utf-8") as f:
                     f.write(
                         f"Caught an exception at scenario {scenario_index} when building the lightsim2grid model: {e}\n",
                     )
@@ -1209,7 +1263,7 @@ def process_scenario_pf_mode(
                         as_arrays=True,
                     )
                 except Exception as e:
-                    with open(error_log_file, "a") as f:
+                    with open(error_log_file, "a", encoding="utf-8") as f:
                         f.write(
                             f"Caught an exception at scenario {scenario_index} when solving dcpf function with lightsim2grid solver: {e}\n",
                         )
@@ -1221,7 +1275,7 @@ def process_scenario_pf_mode(
                     as_arrays=True,
                 )
             except Exception as e:
-                with open(error_log_file, "a") as f:
+                with open(error_log_file, "a", encoding="utf-8") as f:
                     f.write(
                         f"Caught an exception at scenario {scenario_index} when solving in run_pf function with lightsim2grid solver: {e}\n",
                     )
@@ -1252,7 +1306,7 @@ def process_scenario_pf_mode(
                         )
 
                     except Exception as e:
-                        with open(error_log_file, "a") as f:
+                        with open(error_log_file, "a", encoding="utf-8") as f:
                             f.write(
                                 f"Caught an exception at scenario {scenario_index} when solving dcpf function with PowSyBl solver: {e}\n",
                             )
@@ -1268,7 +1322,7 @@ def process_scenario_pf_mode(
                         mapping_p2g,
                     )
                 except Exception as e:
-                    with open(error_log_file, "a") as f:
+                    with open(error_log_file, "a", encoding="utf-8") as f:
                         f.write(
                             f"Caught an exception at scenario {scenario_index} when solving in run_pf function with PowSyBl solver: {e}\n",
                         )
@@ -1319,8 +1373,17 @@ def _initialize_scenario_worker(
     pf_solver: str,
     meta: Optional[Dict],
     opf_formulation: str = "polar",
+    coinhsl: Optional[Dict[str, Any]] = None,
+    shunt_generator: Optional[ShuntGenerator] = None,
+    progress_queue: Optional[Any] = None,
+    scenario_timeout_sec: Optional[float] = None,
+    skipped_scenarios: Optional[set[int]] = None,
 ) -> None:
-    """Install immutable run state once in a spawned scenario worker."""
+    """Install immutable run state once in a spawned scenario worker.
+
+    The optional ``progress_queue`` reports completed scenarios to the parent
+    when using the multiprocessing.Pool backend.
+    """
     global _worker_context, _worker_jl
     _worker_jl = None
     _worker_context = {
@@ -1329,6 +1392,7 @@ def _initialize_scenario_worker(
         "topology_generator": topology_generator,
         "generation_generator": generation_generator,
         "admittance_generator": admittance_generator,
+        "shunt_generator": shunt_generator,
         "error_log_path": error_log_path,
         "include_dc_res": include_dc_res,
         "pf_fast": pf_fast,
@@ -1339,6 +1403,10 @@ def _initialize_scenario_worker(
         "pf_solver": pf_solver,
         "meta": meta,
         "opf_formulation": opf_formulation,
+        "coinhsl": coinhsl,
+        "progress_queue": progress_queue,
+        "scenario_timeout_sec": scenario_timeout_sec,
+        "skipped_scenarios": skipped_scenarios,
     }
 
 
@@ -1363,7 +1431,7 @@ def _process_scenario_worker(
         scenario_count,
         scenarios,
         _worker_context["net"],
-        None,
+        _worker_context["progress_queue"],
         _worker_context["topology_generator"],
         _worker_context["generation_generator"],
         _worker_context["admittance_generator"],
@@ -1378,6 +1446,10 @@ def _process_scenario_worker(
         _worker_context["meta"],
         scenario_index_offset=scenario_index_offset,
         opf_formulation=_worker_context["opf_formulation"],
+        coinhsl=_worker_context["coinhsl"],
+        scenario_timeout_sec=_worker_context["scenario_timeout_sec"],
+        skipped_scenarios=_worker_context["skipped_scenarios"],
+        shunt_generator=_worker_context["shunt_generator"],
     )
     return (
         scenario_index_offset,
@@ -1410,6 +1482,10 @@ def process_scenario_chunk(
     *,
     scenario_index_offset: int = 0,
     opf_formulation: str = "polar",
+    coinhsl: Optional[Dict[str, Any]] = None,
+    scenario_timeout_sec: Optional[float] = None,
+    skipped_scenarios: Optional[set[int]] = None,
+    shunt_generator: Optional[ShuntGenerator] = None,
 ) -> Tuple[
     Union[None, Exception],
     Union[None, str],
@@ -1443,6 +1519,12 @@ def process_scenario_chunk(
             and 'mapping_p2g'. 'pp_net' is loaded fresh per worker from 'network_path'.
         scenario_index_offset: Global index added to local indices when ``scenarios``
             contains only the current chunk.
+        opf_formulation: AC OPF coordinate formulation.
+        coinhsl: Optional CoinHSL settings forwarded to Ipopt initialization.
+        scenario_timeout_sec: Wall-clock limit in seconds for one load scenario. None disables it.
+        skipped_scenarios: Global indices of timed-out load scenarios to omit.
+        shunt_generator: Generator for shunt perturbations. None (the default)
+            leaves the shunts unchanged.
 
     Returns:
         Tuple containing:
@@ -1453,12 +1535,14 @@ def process_scenario_chunk(
 
     global _worker_jl
     completed_scenarios = 0
+    current_scenario = None
     try:
         if _worker_jl is None:
             _worker_jl = init_julia(
                 max_iter,
                 solver_log_dir,
                 opf_formulation=opf_formulation,
+                coinhsl=coinhsl,
             )
         jl = _worker_jl
 
@@ -1485,6 +1569,13 @@ def process_scenario_chunk(
         ):
             for scenario_data_index in range(start_idx, end_idx):
                 scenario_index = scenario_data_index + scenario_index_offset
+                if skipped_scenarios and scenario_index in skipped_scenarios:
+                    continue
+                current_scenario = scenario_index
+                if scenario_timeout_sec is not None:
+                    progress_queue.put(
+                        ("start", os.getpid(), scenario_index, time.monotonic()),
+                    )
                 if mode == "opf":
                     local_processed_data = process_scenario_opf_mode(
                         net,
@@ -1498,6 +1589,7 @@ def process_scenario_chunk(
                         include_dc_res,
                         jl,
                         scenario_data_index=scenario_data_index,
+                        shunt_generator=shunt_generator,
                     )
                 elif mode == "pf":
                     local_processed_data = process_scenario_pf_mode(
@@ -1516,13 +1608,19 @@ def process_scenario_chunk(
                         pf_solver,
                         meta=meta,
                         scenario_data_index=scenario_data_index,
+                        shunt_generator=shunt_generator,
                     )
                 else:
                     raise ValueError(f"Invalid mode: {mode!r}")
 
                 completed_scenarios += 1
-                if progress_queue is not None:
+                if scenario_timeout_sec is not None:
+                    progress_queue.put(
+                        ("done", os.getpid(), scenario_index, time.monotonic()),
+                    )
+                elif progress_queue is not None:
                     progress_queue.put(1)
+                current_scenario = None
 
         return (
             None,
@@ -1530,11 +1628,15 @@ def process_scenario_chunk(
             local_processed_data,
         )
     except Exception as e:
-        with open(error_log_path, "a") as f:
+        with open(error_log_path, "a", encoding="utf-8") as f:
             f.write(f"Caught an exception in process_scenario_chunk function: {e}\n")
             f.write(traceback.format_exc())
             f.write("\n")
-        if progress_queue is not None:
+        if scenario_timeout_sec is not None:
+            progress_queue.put(
+                ("error", os.getpid(), current_scenario, time.monotonic()),
+            )
+        elif progress_queue is not None:
             for _ in range(end_idx - start_idx - completed_scenarios):
                 progress_queue.put(1)
         return e, traceback.format_exc(), None
@@ -1553,6 +1655,7 @@ def process_scenario_opf_mode(
     jl: Any,
     *,
     scenario_data_index: Optional[int] = None,
+    shunt_generator: Optional[ShuntGenerator] = None,
 ) -> List[np.ndarray]:
     """Processes a load scenario in OPF mode
 
@@ -1573,6 +1676,9 @@ def process_scenario_opf_mode(
         jl: Julia interface object for running power flow calculations.
         scenario_data_index: Optional local index into a sliced ``scenarios``
             tensor. Defaults to ``scenario_index``.
+        shunt_generator: Generator for shunt perturbations, applied after the
+            admittance perturbations. None (the default) leaves the shunts
+            unchanged.
 
     Returns:
         Updated list of processed data (bus, gen, branch, Y_bus arrays)
@@ -1595,6 +1701,10 @@ def process_scenario_opf_mode(
     # Apply admittance perturbations
     perturbations = admittance_generator.generate(perturbations)
 
+    # Apply shunt perturbations
+    if shunt_generator is not None:
+        perturbations = shunt_generator.generate(perturbations)
+
     for perturbation in (
         perturbations
     ):  # (that returns copies of the network with the topology perturbation applied)
@@ -1603,7 +1713,7 @@ def process_scenario_opf_mode(
             try:
                 res_dcopf = run_dcopf(perturbation, jl)
             except Exception as e:
-                with open(error_log_file, "a") as f:
+                with open(error_log_file, "a", encoding="utf-8") as f:
                     f.write(
                         f"Caught an exception at scenario {scenario_index} in run_dcopf function: {e}\n",
                     )
@@ -1611,7 +1721,7 @@ def process_scenario_opf_mode(
             # run OPF to get the gen set points. Here the set points account for the topology perturbation.
             res = run_opf(perturbation, jl)
         except Exception as e:
-            with open(error_log_file, "a") as f:
+            with open(error_log_file, "a", encoding="utf-8") as f:
                 f.write(
                     f"Caught an exception at scenario {scenario_index} in run_opf function: {e}\n",
                 )

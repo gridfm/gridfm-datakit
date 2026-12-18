@@ -71,6 +71,14 @@ admittance_perturbation:
   # WARNING: the following parameter is only used if type is "random_perturbation"
   sigma: 0.2 # Size of range used for sampling scaling factor
 
+# Optional: switch capacitor/reactor banks between discrete steps (see Shunt Perturbations)
+# shunt_perturbation:
+#   type: "discrete_steps" # options: discrete_steps, none
+#   sampling: "uniform" # options: uniform (one random step per bank), listed (one random row of a `configurations` table)
+#   shunts:
+#     - bus: 9
+#       bs_steps_mvar: [0.0, 10.0, 19.0]
+
 settings:
   num_processes: 10 # Number of parallel processes to use
   data_dir: "./data_out" # Directory to save generated data relative to the project root
@@ -85,6 +93,43 @@ settings:
   max_iter: 200 # Maximum iterations for Ipopt-based solvers
 
 ```
+
+## Parallel generation
+
+The CLI and `generate_power_flow_data_distributed` support two process backends:
+
+```yaml
+settings:
+  num_processes: 4
+  process_backend: multiprocessing_pool
+```
+
+With `process_backend: multiprocessing_pool`, static generation uses a spawned
+`multiprocessing.Pool` and a Manager queue to display progress after each load
+scenario. The pool and its initialized solver instances are reused across large
+chunks. Results are saved in scenario order, regardless of worker completion
+order. Worker exceptions stop generation and clean up the pool and Manager.
+
+The default, `process_pool_executor`, uses the existing `ProcessPoolExecutor` backend; with one
+worker it processes scenarios in the current process. The Pool backend spawns a
+worker even when `num_processes: 1`. Both backends preserve chunk boundaries,
+seed derivation, and solver options, including CoinHSL and `opf_formulation`.
+The setting does not change the sequential `generate_power_flow_data` API or
+the dynamic simulation backend.
+
+`overwrite: false` retains its existing append behavior when checkpointing is disabled.
+
+### Scenario timeouts
+
+Set `settings.process_backend: multiprocessing_pool` and a positive
+`settings.scenario_timeout_sec` in seconds. A load scenario that exceeds the
+limit is skipped. See [Scenario timeouts](../components/scenario_timeout.md).
+
+### Checkpoint and resume
+
+Set `settings.enable_checkpointing: true`. Resume with `settings.overwrite: false`;
+completed chunks and the saved seed are reused.
+See [Checkpoint and resume](../components/checkpoint.md).
 
 ## Choosing the right mode
 

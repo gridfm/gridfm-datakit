@@ -74,9 +74,215 @@ def test_validate_dynamic_config_requires_every_input_table() -> None:
 
     with pytest.raises(
         ValueError,
-        match=r"dynamic\.input_files\.events_file: Field required",
+        match=r"dynamic\.input_files\.events_file is required",
     ):
         validate_dynamic_config(config)
+
+
+@pytest.mark.parametrize(
+    "event_perturbation",
+    [
+        {"type": "none"},
+        {
+            "type": "random",
+            "n_event_variants": 2,
+            "scenarios": [
+                {
+                    "name": "trip",
+                    "start_time": 10.0,
+                    "events": [
+                        {
+                            "type": "Disconnect",
+                            "target": {"element": "generator", "distance": [0, 1]},
+                        },
+                    ],
+                },
+            ],
+        },
+    ],
+    ids=["none", "random"],
+)
+def test_validate_dynamic_config_allows_omitted_events_file_outside_file_mode(
+    event_perturbation: dict[str, Any],
+) -> None:
+    config = _default_config()
+    del config["dynamic"]["input_files"]["events_file"]
+    config["dynamic"]["event_perturbation"] = event_perturbation
+
+    validated = validate_dynamic_config(config)
+
+    assert "events_file" not in validated["dynamic"]["input_files"]
+    assert (
+        validated["dynamic"]["event_perturbation"]["type"] == event_perturbation["type"]
+    )
+
+
+def test_validate_dynamic_config_rejects_malformed_event_perturbation() -> None:
+    config = _default_config()
+    config["dynamic"]["event_perturbation"] = {"type": "sometimes"}
+
+    with pytest.raises(ValueError, match=r"dynamic\.event_perturbation\.type"):
+        validate_dynamic_config(config)
+
+
+def test_validate_dynamic_config_accepts_none_shunt_perturbation() -> None:
+    config = _default_config()
+    config["shunt_perturbation"] = {"type": "none"}
+
+    validated = validate_dynamic_config(config)
+
+    assert validated["shunt_perturbation"] == {"type": "none"}
+
+
+def test_validate_dynamic_config_rejects_active_shunt_perturbation() -> None:
+    config = _default_config()
+    config["shunt_perturbation"] = {
+        "type": "discrete_steps",
+        "sampling": "uniform",
+        "shunts": [{"bus": 9, "bs_steps_mvar": [0.0, 19.0]}],
+    }
+
+    with pytest.raises(ValueError, match=r"shunt_perturbation\.type"):
+        validate_dynamic_config(config)
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [("pf_solver", "powermodel"), ("mode", "opf")],
+)
+def test_validate_dynamic_config_rejects_unsupported_settings(
+    field: str,
+    value: str,
+) -> None:
+    config = _default_config()
+    config["settings"][field] = value
+
+    with pytest.raises(ValueError, match=rf"settings\.{field}:"):
+        validate_dynamic_config(config)
+
+
+def test_validate_dynamic_config_validates_coinhsl(tmp_path: Path) -> None:
+    config = _default_config()
+    config["settings"]["coinhsl"] = {"enabled": False, "linear_solver": "ma57"}
+
+    validated = validate_dynamic_config(config)
+    assert validated["settings"]["coinhsl"]["enabled"] is False
+
+    lib = tmp_path / "libcoinhsl.so"
+    lib.write_text("stub")
+    config["settings"]["coinhsl"] = {
+        "enabled": True,
+        "linear_solver": "ma57",
+        "hsllib": str(lib),
+    }
+    validated = validate_dynamic_config(config)
+    assert validated["settings"]["coinhsl"]["hsllib"] == str(lib.resolve())
+
+    config["settings"]["coinhsl"] = {"enabled": True}
+    with pytest.raises(ValueError, match="hsllib is required"):
+        validate_dynamic_config(config)
+
+
+def test_validate_dynamic_config_explicit_file_mode_requires_events_file() -> None:
+    config = _default_config()
+    config["dynamic"]["event_perturbation"] = {"type": "file"}
+    assert validate_dynamic_config(config)["dynamic"]["event_perturbation"] == {
+        "type": "file",
+    }
+
+    del config["dynamic"]["input_files"]["events_file"]
+    with pytest.raises(
+        ValueError,
+        match=r"dynamic\.input_files\.events_file is required",
+    ):
+        validate_dynamic_config(config)
+
+
+def test_dynamic_random_event_outside_window_rejected_before_overwrite(
+    tmp_path: Path,
+) -> None:
+    config = _default_config()
+    config["settings"]["data_dir"] = str(tmp_path / "data")
+    del config["dynamic"]["input_files"]["events_file"]
+    config["dynamic"]["event_perturbation"] = {
+        "type": "random",
+        "scenarios": [
+            {
+                "name": "late_trip",
+                "start_time": 600.0,
+                "events": [
+                    {
+                        "type": "Disconnect",
+                        "target": {"element": "generator", "distance": [0, 1]},
+                    },
+                ],
+            },
+        ],
+    }
+    marker = _create_existing_output(config)
+
+    with pytest.raises(ValueError, match=r"dynamic\.event_perturbation"):
+        generate_dynamic_data(config)
+
+    assert marker.read_text() == "must survive validation failure"
+
+
+def test_dynamic_event_time_window_accepts_empty_events_in_none_mode(
+    config_ieee14: NestedNamespace,
+) -> None:
+    del config_ieee14.dynamic.input_files.events_file
+    config_ieee14.dynamic.event_perturbation = NestedNamespace(type="none")
+    dynamic_inputs = load_raw_inputs(config_ieee14)
+    assert dynamic_inputs.events.empty
+    gd._validate_event_time_window(config_ieee14, dynamic_inputs)
+
+
+@pytest.mark.parametrize(
+    ("overrides", "match"),
+    [
+        (
+            {
+                "shunt_perturbation": {
+                    "type": "discrete_steps",
+                    "sampling": "uniform",
+                    "shunts": [{"bus": 9, "bs_steps_mvar": [0.0, 19.0]}],
+                },
+            },
+            r"shunt_perturbation\.type",
+        ),
+        (
+            {"settings": {"enable_checkpointing": True}},
+            r"settings\.enable_checkpointing",
+        ),
+        (
+            {"settings": {"scenario_timeout_sec": 10.0}},
+            r"settings\.scenario_timeout_sec",
+        ),
+        (
+            {"settings": {"coinhsl": {"enabled": True, "hsllib": "missing.so"}}},
+            r"CoinHSL library not found",
+        ),
+    ],
+    ids=["shunt", "checkpointing", "scenario-timeout", "missing-coinhsl"],
+)
+def test_dynamic_unsupported_features_rejected_before_overwrite(
+    tmp_path: Path,
+    overrides: dict[str, Any],
+    match: str,
+) -> None:
+    config = _default_config()
+    config["settings"]["data_dir"] = str(tmp_path / "data")
+    for key, value in overrides.items():
+        if key == "settings":
+            config["settings"].update(value)
+        else:
+            config[key] = value
+    marker = _create_existing_output(config)
+
+    with pytest.raises(ValueError, match=match):
+        generate_dynamic_data(config)
+
+    assert marker.read_text() == "must survive validation failure"
 
 
 def test_validate_dynamic_config_rejects_unknown_solver_parameter() -> None:
@@ -202,7 +408,7 @@ def test_dynamic_generation_validates_before_overwrite(
 
     with pytest.raises(
         ValueError,
-        match=r"dynamic\.input_files\.events_file: Field required",
+        match=r"dynamic\.input_files\.events_file is required",
     ):
         generate_dynamic_data(config_input)
 

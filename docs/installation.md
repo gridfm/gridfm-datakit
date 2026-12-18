@@ -2,7 +2,7 @@
 
 1. ⭐ Star the [repository](https://github.com/gridfm/gridfm-datakit) on GitHub to support the project!
 
-2. Make sure you have Python 3.10, 3.11, or 3.12 installed. ⚠️ Windows users: Python 3.12 is not supported. Use Python 3.10.11 or 3.11.9.
+2. Make sure you have Python 3.10 to 3.14 installed. On Windows, CI tests only Python 3.12.
 
 3. Install gridfm-datakit
 
@@ -26,22 +26,7 @@ alternative to PowerModels for solving the power flow (`settings.pf_solver: ligh
 pip install 'gridfm-datakit[lightsim2grid]'
 ```
 
-!!! warning "In the meantime: install lightsim2grid from source"
-    The methods that let gridfm-datakit update the impedances of the lightsim2grid model in
-    place (`update_powerlines_parameters` and `update_trafos_parameters`) are not in a
-    lightsim2grid release yet. They are on the
-    [`dev_gfm_datakit`](https://github.com/grid2op/lightsim2grid/tree/dev_gfm_datakit) branch.
-    Until a release has them, install lightsim2grid from that branch, then gridfm-datakit:
-
-    ```bash
-    pip install 'lightsim2grid @ git+https://github.com/grid2op/lightsim2grid.git@dev_gfm_datakit'
-    pip install 'gridfm-datakit[lightsim2grid]'
-    ```
-
-    This compiles C++ code, so it needs a C++ compiler and takes a few minutes. Without these
-    methods `pf_solver: lightsim2grid` still gives the same results, but the model is rebuilt for
-    every power flow, which is slower. Once a release contains them, the extra alone will be
-    enough and this note will be removed.
+This installs lightsim2grid 1.3.2 or later.
 
 ### Optional: PowSyBl
 

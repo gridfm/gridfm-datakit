@@ -3,6 +3,7 @@
 from dataclasses import dataclass
 from enum import Enum
 from math import isclose
+from pathlib import Path
 from typing import Annotated, Any, Dict, Literal, Mapping, Optional, Protocol, Union
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
@@ -223,10 +224,124 @@ _StaticAdmittancePerturbationConfig = Annotated[
 ]
 
 
+class _ShuntBankConfig(_ConfigModel):
+    """Discrete steps of one switchable shunt bank."""
+
+    bus: int
+    bs_steps_mvar: Annotated[list[float], Field(min_length=1)]
+    gs_steps_mw: Optional[Annotated[list[float], Field(min_length=1)]] = None
+
+    @model_validator(mode="after")
+    def validate_step_counts(self) -> "_ShuntBankConfig":
+        """Require one GS value per BS step when GS steps are given."""
+        if self.gs_steps_mw is not None and len(self.gs_steps_mw) != len(
+            self.bs_steps_mvar,
+        ):
+            raise ValueError(
+                "gs_steps_mw must have as many steps as bs_steps_mvar",
+            )
+        return self
+
+
+class _ShuntPerturbationConfig(_ConfigModel):
+    """Optional fields shared by shunt perturbations."""
+
+    sampling: Optional[Literal["uniform", "listed"]] = None
+    shunts: Optional[Annotated[list[_ShuntBankConfig], Field(min_length=1)]] = None
+    configurations: Optional[
+        Annotated[list[list[Annotated[int, Field(ge=0)]]], Field(min_length=1)]
+    ] = None
+
+
+class _DiscreteShuntStepsConfig(_ShuntPerturbationConfig):
+    """Configuration for discrete shunt step perturbations."""
+
+    type: Literal["discrete_steps"]
+    sampling: Literal["uniform", "listed"]
+    shunts: Annotated[list[_ShuntBankConfig], Field(min_length=1)]
+
+    @model_validator(mode="after")
+    def validate_sampling(self) -> "_DiscreteShuntStepsConfig":
+        """Check the sampling arguments and the listed configurations."""
+        buses = [shunt.bus for shunt in self.shunts]
+        if len(set(buses)) != len(buses):
+            raise ValueError("every shunt bus must be listed only once")
+        if self.sampling == "uniform":
+            if self.configurations is not None:
+                raise ValueError("configurations is only used with listed sampling")
+            return self
+        if self.configurations is None:
+            raise ValueError("configurations is required with listed sampling")
+        for configuration in self.configurations:
+            if len(configuration) != len(self.shunts):
+                raise ValueError(
+                    "every configuration must give one step index per shunt bank",
+                )
+            for step, shunt in zip(configuration, self.shunts):
+                if step >= len(shunt.bs_steps_mvar):
+                    raise ValueError(
+                        f"step index {step} out of range for shunt bus {shunt.bus}",
+                    )
+        return self
+
+
+class _NoShuntPerturbationConfig(_ShuntPerturbationConfig):
+    """Configuration that disables shunt perturbations."""
+
+    type: Literal["none"]
+
+
+_StaticShuntPerturbationConfig = Annotated[
+    Union[
+        _DiscreteShuntStepsConfig,
+        _NoShuntPerturbationConfig,
+    ],
+    Field(discriminator="type"),
+]
+
+
+class CoinHSLConfig(_ConfigModel):
+    """Optional CoinHSL linear solver configuration for Ipopt.
+
+    Attributes:
+        enabled: Whether to use CoinHSL instead of Ipopt's default solver.
+        linear_solver: Name of the CoinHSL linear solver.
+        hsllib: Shared-library path, resolved from the working directory.
+    """
+
+    enabled: bool = False
+    linear_solver: Literal["ma27", "ma57", "ma77", "ma86", "ma97"] = "ma57"
+    hsllib: str = ""
+
+    @model_validator(mode="after")
+    def validate_library(self) -> "CoinHSLConfig":
+        """Check enabled libraries before generation can overwrite output.
+
+        Returns:
+            Configuration with an absolute library path when enabled.
+
+        Raises:
+            ValueError: If an enabled library path is missing or is not a file.
+        """
+        if self.enabled:
+            if not self.hsllib:
+                raise ValueError("hsllib is required when CoinHSL is enabled")
+            library = Path(self.hsllib).resolve()
+            if not library.is_file():
+                raise ValueError(f"CoinHSL library not found at: {library}")
+            self.hsllib = str(library)
+        return self
+
+
 class _StaticSettingsConfig(_ConfigModel):
     """Settings required by static PF and OPF generation."""
 
     num_processes: _PositiveInt = 1
+    process_backend: Literal["process_pool_executor", "multiprocessing_pool"] = (
+        "process_pool_executor"
+    )
+    enable_checkpointing: bool = False
+    scenario_timeout_sec: Optional[_PositiveFloat] = None
     data_dir: _NonEmptyString
     large_chunk_size: _PositiveInt = 1_000
     overwrite: bool
@@ -239,6 +354,26 @@ class _StaticSettingsConfig(_ConfigModel):
     seed: Optional[_Seed] = None
     pf_solver: Literal["powermodel", "powsybl", "lightsim2grid"] = "powermodel"
     opf_formulation: Literal["polar", "rectangular"] = "polar"
+    coinhsl: CoinHSLConfig = Field(default_factory=CoinHSLConfig)
+
+    @model_validator(mode="after")
+    def validate_timeout_backend(self) -> "_StaticSettingsConfig":
+        """Timeouts need multiprocessing_pool, because those workers can be killed.
+
+        Returns:
+            Settings with a compatible process backend.
+
+        Raises:
+            ValueError: If a timeout is requested for the executor backend.
+        """
+        if (
+            self.scenario_timeout_sec is not None
+            and self.process_backend != "multiprocessing_pool"
+        ):
+            raise ValueError(
+                "scenario_timeout_sec requires process_backend: multiprocessing_pool",
+            )
+        return self
 
 
 class _StaticGenerationConfig(_ConfigModel):
@@ -249,6 +384,7 @@ class _StaticGenerationConfig(_ConfigModel):
     topology_perturbation: _StaticTopologyConfig
     generation_perturbation: _StaticGenerationPerturbationConfig
     admittance_perturbation: _StaticAdmittancePerturbationConfig
+    shunt_perturbation: Optional[_StaticShuntPerturbationConfig] = None
     settings: _StaticSettingsConfig
 
 
@@ -257,7 +393,7 @@ class _DynamicInputFilesConfig(_ConfigModel):
 
     static_element_dynamic_models_file: _NonEmptyString
     automation_systems_file: _NonEmptyString
-    events_file: _NonEmptyString
+    events_file: Optional[_NonEmptyString] = None
     variables_file: _NonEmptyString
 
 
@@ -304,6 +440,7 @@ class _DynamicConfig(_ConfigModel):
     dynamic_solver: Literal["dynawo"]
     input_files: _DynamicInputFilesConfig
     solver_parameters: _DynawoSolverParametersConfig
+    event_perturbation: Optional[Dict[str, Any]] = None
     loadflow_parameters: Optional[_DynamicLoadflowParametersConfig] = None
     run_validation: bool = Field(default=False, alias="validate")
     logging: _DynamicLoggingConfig = Field(default_factory=_DynamicLoggingConfig)
@@ -320,6 +457,23 @@ class _DynamicConfig(_ConfigModel):
                 "from the dynamic block and set settings.data_dir instead.",
             )
         return value
+
+    @model_validator(mode="after")
+    def validate_event_perturbation_and_events_file(self) -> "_DynamicConfig":
+        """Validate ``dynamic.event_perturbation`` and require ``events_file`` in file mode."""
+        from gridfm_datakit.dynamic.event_perturbation import parse_event_perturbation
+
+        parsed = parse_event_perturbation(
+            self.event_perturbation,
+            self.solver_parameters.start_time,
+            self.solver_parameters.stop_time,
+        )
+        if parsed.type == "file" and self.input_files.events_file is None:
+            raise ValueError(
+                "dynamic.input_files.events_file is required when "
+                "dynamic.event_perturbation.type is 'file'",
+            )
+        return self
 
 
 class _DynamicSettingsConfig(_ConfigModel):
@@ -339,6 +493,7 @@ class _DynamicSettingsConfig(_ConfigModel):
     pf_solver: Literal["powsybl"] = "powsybl"
     opf_formulation: Literal["polar"] = "polar"
     sn_mva: _PositiveFloat = 100.0
+    coinhsl: CoinHSLConfig = Field(default_factory=CoinHSLConfig)
 
 
 class _DynamicGenerationConfig(_ConfigModel):
@@ -355,6 +510,7 @@ class _DynamicGenerationConfig(_ConfigModel):
     admittance_perturbation: _StaticAdmittancePerturbationConfig = Field(
         default_factory=lambda: _NoAdmittancePerturbationConfig(type="none"),
     )
+    shunt_perturbation: Optional[_NoShuntPerturbationConfig] = None
     dynamic: _DynamicConfig
     settings: _DynamicSettingsConfig
 
@@ -467,6 +623,32 @@ class _DynamicBackendCapabilityRule:
         )
 
 
+class _ShuntSolverRule:
+    """Reject shunt perturbations with a PF solver that would ignore them."""
+
+    def check(self, config: _StaticGenerationConfig) -> tuple[_ConfigIssue, ...]:
+        """Report a shunt perturbation solved by PowSyBl in PF mode."""
+        shunt = config.shunt_perturbation
+        if (
+            shunt is None
+            or shunt.type == "none"
+            or config.settings.mode != "pf"
+            or config.settings.pf_solver != "powsybl"
+        ):
+            return ()
+        return (
+            _ConfigIssue(
+                location="configuration",
+                message=(
+                    "shunt_perturbation is not supported with "
+                    "settings.pf_solver='powsybl': the PowSyBl network is not "
+                    "updated with the perturbed shunts; use powermodel or "
+                    "lightsim2grid"
+                ),
+            ),
+        )
+
+
 @dataclass(frozen=True)
 class _DerivedSeedRule:
     """Keep every possible distributed seed in NumPy's supported range."""
@@ -498,6 +680,7 @@ class _DerivedSeedRule:
 
 _STATIC_CONFIG_RULES: tuple[_ConfigRule, ...] = (
     _PfBackendCapabilityRule(),
+    _ShuntSolverRule(),
     _DerivedSeedRule(),
 )
 
@@ -524,6 +707,7 @@ _DISCRIMINATOR_VALUES = {
     "cost_permutation",
     "cost_perturbation",
     "random_perturbation",
+    "discrete_steps",
 }
 
 

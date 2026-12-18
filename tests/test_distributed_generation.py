@@ -45,6 +45,7 @@ def test_chunk_slice_keeps_global_scenario_indices(monkeypatch, tmp_path):
         *,
         meta=None,
         scenario_data_index=None,
+        shunt_generator=None,
     ):
         seen.append((scenario_index, scenario_data_index))
         local_processed_data.append(scenario_index)

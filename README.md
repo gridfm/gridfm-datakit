@@ -11,7 +11,7 @@
 ![Coverage](https://img.shields.io/badge/coverage-76%25-yellow)
 [![OpenSSF Best Practices](https://www.bestpractices.dev/projects/12594/badge)](https://www.bestpractices.dev/projects/12594)
 [![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/gridfm/gridfm-datakit/badge)](https://scorecard.dev/viewer/?uri=github.com/gridfm/gridfm-datakit)
-![Python](https://img.shields.io/badge/python-3.10%20%E2%80%93%203.12-blue)
+![Python](https://img.shields.io/badge/python-3.10%20to%203.14-blue)
 ![License](https://img.shields.io/badge/license-Apache%202.0-blue)
 
 
@@ -67,7 +67,7 @@ If you use `gridfm-datakit` in your research, please cite both:
 
 1. ⭐ Star the repository on GitHub to support the project!
 
-2. Make sure you have Python 3.10, 3.11, or 3.12 installed. ⚠️ Windows users: Python 3.12 is not supported. Use Python 3.10.11 or 3.11.9.
+2. Make sure you have Python 3.10 to 3.14 installed. On Windows, CI tests only Python 3.12.
 
 3. Install gridfm-datakit
 
@@ -101,6 +101,14 @@ python3 -m venv venv
 source venv/bin/activate
 python -m pip install --upgrade pip  # Upgrade pip to ensure compatibility with pyproject.toml
 pip3 install -e '.[test,dev]'
+```
+
+Alternatively, with [uv](https://docs.astral.sh/uv/) (creates `.venv` and installs the versions pinned in `uv.lock`):
+
+```bash
+uv sync --extra test --extra dev
+uv run gridfm_datakit setup_pm  # Install Julia with PowerModels and Ipopt (inside .venv)
+uv run pytest tests -n 2
 ```
 
 # Getting Started
