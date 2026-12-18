@@ -182,7 +182,8 @@ def update_powsybl(
     mapping_p2g:
         Pre-computed pypowsybl-to-gridfm index maps.  Must have been built
         from the base network that *gfm_net* descends from (perturbations
-        preserve element identity, so the base mapping stays valid).
+        preserve element identity, so the base mapping stays valid).  A
+        branch with no entry is left as it is.
     """
     check_powsybl_available()
     if not isinstance(pp_net, pypowsybl.network.Network):
@@ -221,13 +222,13 @@ def update_powsybl(
         target_p=gfm_net.gens[gfm_gen_idx, PG].tolist(),
     )
 
-    br_id = pp_net.get_branches().index.to_numpy()
+    br_id = _mapped_ids(pp_net.get_branches(), mapping_p2g.branch)
     gfm_br_idx = np.array([mapping_p2g.branch[i] for i in br_id])
     br_status = gfm_net.branches[gfm_br_idx, BR_STATUS].astype(bool).tolist()
     pp_net.update_branches(id=br_id, connected1=br_status, connected2=br_status)
 
     pp_net.per_unit = True
-    line_id = pp_net.get_lines().index.to_numpy()
+    line_id = _mapped_ids(pp_net.get_lines(), mapping_p2g.branch)
     if len(line_id):
         gfm_line_idx = np.array([mapping_p2g.branch[i] for i in line_id])
         pp_net.update_lines(
@@ -236,7 +237,7 @@ def update_powsybl(
             x=gfm_net.branches[gfm_line_idx, BR_X].tolist(),
         )
 
-    wt2_id = pp_net.get_2_windings_transformers().index.to_numpy()
+    wt2_id = _mapped_ids(pp_net.get_2_windings_transformers(), mapping_p2g.branch)
     if len(wt2_id):
         gfm_wt2_idx = np.array([mapping_p2g.branch[i] for i in wt2_id])
         pp_net.update_2_windings_transformers(

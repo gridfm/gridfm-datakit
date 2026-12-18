@@ -58,17 +58,15 @@ pytestmark = pytest.mark.skipif(
 @pytest.fixture(scope="module")
 def case14():
     """IEEE 14-bus network: single gen per bus, no parallel branches."""
-    net = load_net_from_pglib("case14_ieee")
-    pp_net = powsybl.to_powsybl(net).pp_net
-    return net, pp_net
+    pp_net = powsybl.to_powsybl(load_net_from_pglib("case14_ieee")).pp_net
+    return powsybl.from_powsybl(pp_net), pp_net
 
 
 @pytest.fixture(scope="module")
 def case24():
     """IEEE 24-bus RTS network: multiple gens per bus, parallel lines."""
-    net = load_net_from_pglib("case24_ieee_rts")
-    pp_net = powsybl.to_powsybl(net).pp_net
-    return net, pp_net
+    pp_net = powsybl.to_powsybl(load_net_from_pglib("case24_ieee_rts")).pp_net
+    return powsybl.from_powsybl(pp_net), pp_net
 
 
 # ---------------------------------------------------------------------------
