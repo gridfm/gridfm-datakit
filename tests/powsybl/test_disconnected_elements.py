@@ -189,3 +189,29 @@ def test_tie_lines_take_their_rows(open_tie_line):
     pf_metadata = pp.loadflow.run_ac(pp_net, powsybl.get_default_lf_params())
     res = powsybl.get_pf_res(pp_net, 0.0, pf_metadata, mapping)
     assert len(res["solution"]["branch"]) == net.branches.shape[0]
+
+
+def test_branch_with_both_ends_on_one_bus_has_no_row():
+    """The export leaves out a line between two coupled busbar sections."""
+    import pypowsybl as pp
+
+    pp_net = pp.network.create_metrix_tutorial_six_buses_network()
+    pp.network.create_line_bays(
+        pp_net,
+        id="S_LOOP",
+        r=1.0,
+        x=10.0,
+        g1=0.0,
+        b1=0.0,
+        g2=0.0,
+        b2=0.0,
+        bus_or_busbar_section_id_1="SS1_1",
+        position_order_1=200,
+        bus_or_busbar_section_id_2="SS1_mnv",
+        position_order_2=210,
+    )
+    net = powsybl.from_powsybl(pp_net)
+    mapping = powsybl.build_p2g_maps(net, pp_net)
+    assert "S_LOOP" not in mapping.branch
+    assert sorted(mapping.branch.values()) == list(range(net.branches.shape[0]))
+    _assert_rows_follow_ends(net, pp_net, mapping, skip=None)

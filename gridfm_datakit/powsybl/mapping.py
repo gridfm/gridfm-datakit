@@ -318,14 +318,15 @@ def _branch_rows(
 
     pypowsybl 1.16 exports a disconnected branch out of service, between the
     buses its ends would connect to.  Older releases leave it out, and no
-    release writes a branch with an end on a bus it skips.  The branch map
-    walks lines, tie lines, then 2-winding transformers, the order the export
-    writes them, along the export rows, whose from and to buses are the buses
-    of ends 1 and 2.  An open end of a node-breaker voltage level has no bus
-    in pypowsybl, and the export puts it on a bus of that voltage level, so it
-    matches any of them.  A disconnected branch takes the next row only if
-    that row is out of service with its ends, and a connected branch whose
-    row is out of service or has other end buses raises ``ValueError``.
+    release writes a branch with an end on a bus it skips or with both ends
+    on one bus.  The branch map walks lines, tie lines, then 2-winding
+    transformers, the order the export writes them, along the export rows,
+    whose from and to buses are the buses of ends 1 and 2.  An open end of a
+    node-breaker voltage level has no bus in pypowsybl, and the export puts
+    it on a bus of that voltage level, so it matches any of them.  A
+    disconnected branch takes the next row only if that row is out of service
+    with its ends, and a connected branch whose row is out of service or has
+    other end buses raises ``ValueError``.
     """
     bb_bus = pp_net.get_bus_breaker_view_buses(attributes=["bus_id"])["bus_id"]
     topology = pp_net.get_voltage_levels(attributes=["topology_kind"])["topology_kind"]
@@ -358,7 +359,7 @@ def _branch_rows(
         df = branches[branches["type"] == kind].drop(columns="type")
         for pp_branch_id, bus1, bus2, bb1, bb2, vl1, vl2 in df.itertuples():
             rows1, rows2 = end_rows(bus1, bb1, vl1), end_rows(bus2, bb2, vl2)
-            if not (rows1 and rows2):
+            if not (rows1 and rows2) or (rows1 == rows2 and len(rows1) == 1):
                 continue
             same_ends = (
                 row < network.branches.shape[0]
