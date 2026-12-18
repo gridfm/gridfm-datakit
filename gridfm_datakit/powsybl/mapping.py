@@ -55,13 +55,12 @@ def build_p2g_maps(
     """Build pypowsybl-to-gridfm index maps for a network read by ``from_powsybl``.
 
     :func:`~gridfm_datakit.powsybl.convert.from_powsybl` builds the gridfm
-    tables from pypowsybl's MATPOWER export.  The export writes branches
-    (lines, then 2-winding transformers) in the order pypowsybl lists them, so
-    the branch map pairs the i-th pypowsybl branch with gridfm row i.  It
-    leaves out buses outside the main synchronous component and writes
-    generators grouped by bus number, so the bus and generator maps follow the
-    rows of the export, see :func:`_tagged_export`.  A bus or generator the
-    export leaves out has no entry.  A network built by
+    tables from pypowsybl's MATPOWER export, and the maps follow its rows.
+    The export leaves out buses outside the main synchronous component and
+    writes generators grouped by bus number, see :func:`_tagged_export`.  It
+    writes branches table by table and leaves some out, see
+    :func:`_branch_rows`.  A bus, branch or generator the export leaves out
+    has no entry.  A network built by
     :func:`~gridfm_datakit.powsybl.convert.to_powsybl` follows the gridfm
     tables instead, so use the maps ``to_powsybl`` returns.
 
