@@ -27,9 +27,12 @@ _PD = np.array([100.0, 50.0, 80.0, 0.0, 0.0, -20.0])
 _QD = np.array([30.0, 0.0, -10.0, 5.0, 0.0, 4.0])
 
 
-def _network() -> SimpleNamespace:
+def _network(
+    pd: np.ndarray = _PD,
+    qd: np.ndarray = _QD,
+) -> SimpleNamespace:
     """Return the part of a network that load generation reads."""
-    return SimpleNamespace(Pd=_PD.copy(), Qd=_QD.copy(), to_mpc=Mock())
+    return SimpleNamespace(Pd=pd.copy(), Qd=qd.copy(), to_mpc=Mock())
 
 
 def _default_config() -> dict[str, Any]:
@@ -55,6 +58,7 @@ def _scenarios(
     model: Optional[LinearReactivePower],
     n_scenarios: int = 4000,
     seed: int = 0,
+    network: Optional[SimpleNamespace] = None,
 ) -> np.ndarray:
     """Generate load scenarios with sigma 0.2 and global range 0.4."""
     generator = LoadScenariosFromAggProfile(
@@ -67,7 +71,13 @@ def _scenarios(
         1.0,
         model,
     )
-    return generator(_network(), n_scenarios, str(tmp_path / "load.log"), 50, seed)
+    return generator(
+        network or _network(),
+        n_scenarios,
+        str(tmp_path / "load.log"),
+        50,
+        seed,
+    )
 
 
 def test_linear_model_matches_formula_without_noise(
@@ -92,6 +102,21 @@ def test_linear_model_handles_loads_without_active_power(
     assert np.isfinite(q).all()
     assert (q[4] == 0).all()
     assert q[3].std() > 0
+
+
+def test_linear_model_stays_bounded_for_tiny_active_power(
+    fixed_upper_bound: None,
+    tmp_path: Path,
+) -> None:
+    """A load with |P| near zero must not blow up, although its Q/P is huge."""
+    pd, qd = np.array([1e-12, -1e-12, 1e-300]), np.array([5.0, -5.0, 5.0])
+    model = LinearReactivePower()
+    scenarios = _scenarios(tmp_path, model, network=_network(pd, qd))
+    q = scenarios[:, :, 1]
+    assert np.isfinite(q).all()
+    # P is scaled by at most u * (1 + sigma) = 1.3 * 1.2, so |f - 1| <= 0.56.
+    bound = (model.base_slope * np.abs(pd) + model.tan_phi_slope * np.abs(qd)) * 0.56
+    assert (np.abs(q - qd[:, None]).max(axis=1) <= bound + 1e-9).all()
 
 
 def test_linear_model_noise_level_and_sign_changes(
