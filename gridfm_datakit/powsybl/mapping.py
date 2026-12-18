@@ -319,13 +319,13 @@ def _branch_rows(
     pypowsybl 1.16 exports a disconnected branch out of service, between the
     buses its ends would connect to.  Older releases leave it out, and no
     release writes a branch with an end on a bus it skips.  The branch map
-    walks lines, then 2-winding transformers, along the export rows, whose
-    from and to buses are the buses of ends 1 and 2.  An open end of a
-    node-breaker voltage level has no bus in pypowsybl, and the export puts
-    it on a bus of that voltage level, so it matches any of them.  A
-    disconnected branch takes the next row only if that row is out of service
-    with its ends, and a connected branch whose row is out of service or has
-    other end buses raises ``ValueError``.
+    walks lines, tie lines, then 2-winding transformers, the order the export
+    writes them, along the export rows, whose from and to buses are the buses
+    of ends 1 and 2.  An open end of a node-breaker voltage level has no bus
+    in pypowsybl, and the export puts it on a bus of that voltage level, so it
+    matches any of them.  A disconnected branch takes the next row only if
+    that row is out of service with its ends, and a connected branch whose
+    row is out of service or has other end buses raises ``ValueError``.
     """
     bb_bus = pp_net.get_bus_breaker_view_buses(attributes=["bus_id"])["bus_id"]
     topology = pp_net.get_voltage_levels(attributes=["topology_kind"])["topology_kind"]
@@ -342,6 +342,7 @@ def _branch_rows(
         return {map_bus_p2g[pp_bus_id]} if pp_bus_id in map_bus_p2g else set()
 
     ends = [
+        "type",
         "bus1_id",
         "bus2_id",
         "bus_breaker_bus1_id",
@@ -352,10 +353,9 @@ def _branch_rows(
     in_service = set(network.idx_branches_in_service.tolist())
     row = 0
     map_branch_p2g: Dict[str, int] = {}
-    for df in (
-        pp_net.get_lines(attributes=ends),
-        pp_net.get_2_windings_transformers(attributes=ends),
-    ):
+    branches = pp_net.get_branches(attributes=ends)
+    for kind in ("LINE", "TIE_LINE", "TWO_WINDINGS_TRANSFORMER"):
+        df = branches[branches["type"] == kind].drop(columns="type")
         for pp_branch_id, bus1, bus2, bb1, bb2, vl1, vl2 in df.itertuples():
             rows1, rows2 = end_rows(bus1, bb1, vl1), end_rows(bus2, bb2, vl2)
             if not (rows1 and rows2):

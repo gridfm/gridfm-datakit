@@ -171,3 +171,21 @@ def test_node_breaker_branch_with_an_open_end(branch, side):
     pf_metadata = pp.loadflow.run_ac(pp_net, powsybl.get_default_lf_params())
     res = powsybl.get_pf_res(pp_net, 0.0, pf_metadata, mapping)
     assert len(res["solution"]["branch"]) == net.branches.shape[0]
+
+
+@pytest.mark.parametrize("open_tie_line", [None, "NHV1_NHV2_1"])
+def test_tie_lines_take_their_rows(open_tie_line):
+    """The export writes tie lines between the lines and the transformers."""
+    import pypowsybl as pp
+
+    pp_net = pp.network.create_eurostag_tutorial_example1_with_tie_lines_and_areas()
+    if open_tie_line:
+        pp_net.update_branches(id=open_tie_line, connected1=False, connected2=False)
+    net = powsybl.from_powsybl(pp_net)
+    mapping = powsybl.build_p2g_maps(net, pp_net)
+    assert sorted(mapping.branch.values()) == list(range(net.branches.shape[0]))
+    _assert_rows_follow_ends(net, pp_net, mapping, skip=open_tie_line)
+    update_powsybl(pp_net, net, mapping)
+    pf_metadata = pp.loadflow.run_ac(pp_net, powsybl.get_default_lf_params())
+    res = powsybl.get_pf_res(pp_net, 0.0, pf_metadata, mapping)
+    assert len(res["solution"]["branch"]) == net.branches.shape[0]
