@@ -106,9 +106,16 @@ def test_validate_dynamic_config_allows_omitted_events_file_outside_file_mode(
     event_perturbation: dict[str, Any],
 ) -> None:
     config = _default_config()
-    del config["dynamic"]["input_files"]["events_file"]
     config["dynamic"]["event_perturbation"] = event_perturbation
 
+    validated_with_file = validate_dynamic_config(config)
+    assert "events_file" in validated_with_file["dynamic"]["input_files"]
+    assert (
+        validated_with_file["dynamic"]["event_perturbation"]["type"]
+        == event_perturbation["type"]
+    )
+
+    del config["dynamic"]["input_files"]["events_file"]
     validated = validate_dynamic_config(config)
 
     assert "events_file" not in validated["dynamic"]["input_files"]
@@ -283,6 +290,25 @@ def test_dynamic_unsupported_features_rejected_before_overwrite(
         generate_dynamic_data(config)
 
     assert marker.read_text() == "must survive validation failure"
+
+
+def test_dynamic_setup_refuses_static_checkpoint_directory(
+    config_ieee14: NestedNamespace,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from gridfm_datakit.checkpoint import GenerationCheckpoint
+
+    config_ieee14.settings.overwrite = False
+    raw_dir = Path(config_ieee14.settings.data_dir) / config_ieee14.network.name / "raw"
+    raw_dir.mkdir(parents=True)
+    static_config = yaml.safe_load(Path("scripts/config/default.yaml").read_text())
+    static_config["settings"]["enable_checkpointing"] = True
+    GenerationCheckpoint.create(raw_dir, static_config, seed=42)
+
+    monkeypatch.setattr(gd, "_check_dynamic_runtime", lambda: None)
+
+    with pytest.raises(ValueError, match="Existing output has a checkpoint"):
+        gd._setup_environment(config_ieee14)
 
 
 def test_validate_dynamic_config_rejects_unknown_solver_parameter() -> None:
