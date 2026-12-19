@@ -51,6 +51,14 @@ load:
   max_scaling_factor: 4.0 # Max upper bound of the global scaling factor
   step_size: 0.05 # Step size when finding the upper bound of the global scaling factor
   start_scaling_factor: 0.8 # Initial value of the global scaling factor
+  # Optional: let reactive demand follow active demand linearly instead of scaling both by the same factor
+  # (see docs/manual/load_scenarios.md). Requires change_reactive_power: true
+  # reactive_power_model:
+  #   type: "linear" # options: proportional (default), linear
+  #   # The values below were fitted on New Zealand data; refit them for your own grid
+  #   base_slope: 0.24 # MVAr per MW for a load at unity power factor
+  #   tan_phi_slope: 0.24 # Increase of the slope per unit of base Q/P
+  #   noise_std: 0.052 # Standard deviation of the noise, as a fraction of the base active power
 
 topology_perturbation:
   type: "random" # Type of topology generator; options: n_minus_k, random, none

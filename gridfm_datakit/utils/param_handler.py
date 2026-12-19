@@ -1,5 +1,6 @@
 import argparse
 from gridfm_datakit.perturbations.load_perturbation import (
+    LinearReactivePower,
     LoadScenarioGeneratorBase,
     LoadScenariosFromAggProfile,
     Powergraph,
@@ -165,6 +166,33 @@ def merge_dict(base: Dict[str, Any], updates: Dict[str, Any]) -> None:
             base[key] = value
 
 
+def _get_reactive_power_model(args: NestedNamespace) -> Optional[LinearReactivePower]:
+    """Build the reactive demand model of the aggregated-profile generator.
+
+    Args:
+        args: Load configuration, with an optional ``reactive_power_model`` section.
+
+    Returns:
+        The linear model, or None when reactive power is scaled with active power.
+
+    Raises:
+        ValueError: If the model type is unknown.
+    """
+    section = getattr(args, "reactive_power_model", None)
+    if section is None:
+        return None
+    params = section.to_dict()
+    model_type = params.pop("type", None)
+    if model_type == "proportional":
+        return None
+    if model_type == "linear":
+        return LinearReactivePower(**params)
+    raise ValueError(
+        "load.reactive_power_model.type must be 'proportional' or 'linear', "
+        f"got {model_type!r}",
+    )
+
+
 def get_load_scenario_generator(args: NestedNamespace) -> LoadScenarioGeneratorBase:
     """Creates and returns a load scenario generator based on configuration.
 
@@ -187,6 +215,7 @@ def get_load_scenario_generator(args: NestedNamespace) -> LoadScenarioGeneratorB
             args.max_scaling_factor,
             args.step_size,
             args.start_scaling_factor,
+            _get_reactive_power_model(args),
         )
     if args.generator == "powergraph":
         unused_args = {
