@@ -1,6 +1,7 @@
 # Configuration
 
-This module validates configuration for static PF and OPF generation.
+This module validates configuration for static PF/OPF generation and dynamic
+simulation generation.
 
 ### Scenario timeouts
 
@@ -50,6 +51,10 @@ For direct Python initialization, pass the same mapping as
 ### `validate_static_config`
 
 ::: gridfm_datakit.config.validate_static_config
+
+### `validate_dynamic_config`
+
+::: gridfm_datakit.config.validate_dynamic_config
 
 ### `CoinHSLConfig`
 

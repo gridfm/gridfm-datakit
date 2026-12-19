@@ -247,13 +247,16 @@ def test_checkpoint_rejected_by_sequential_api_before_overwrite(config: dict) ->
 
 def test_dynamic_run_cannot_reuse_static_checkpoint_output(config: dict) -> None:
     """Protect checkpointed static input artifacts from a different pipeline."""
+    from gridfm_datakit.generate import _setup_generation_environment
+    from gridfm_datakit.utils.param_handler import NestedNamespace
+
     args, root, paths, seed = _setup_environment(config, allow_checkpointing=True)
     GenerationCheckpoint.create(Path(root), args.to_dict(), seed)
     original = Path(paths["config"]).read_bytes()
     config["settings"].update(overwrite=False, enable_checkpointing=False)
-    config["dynamic"] = {"solver": "dynawo"}
+    config["dynamic"] = {"dynamic_solver": "dynawo"}
     with pytest.raises(ValueError, match="Existing output has a checkpoint"):
-        _setup_environment(config)
+        _setup_generation_environment(NestedNamespace(**config))
     assert Path(paths["config"]).read_bytes() == original
 
 

@@ -18,7 +18,7 @@ from tqdm import tqdm
 
 import gridfm_datakit.lightsim2grid as lightsim2grid
 import gridfm_datakit.powsybl as powsybl
-from gridfm_datakit.config import CoinHSLConfig, validate_static_config
+from gridfm_datakit.config import validate_static_config
 from gridfm_datakit.checkpoint import GenerationCheckpoint
 from gridfm_datakit.process.scenario_timeout import ScenarioTimeout, ScenarioTimeoutPool
 from gridfm_datakit.network import (
@@ -51,6 +51,9 @@ from gridfm_datakit.utils.param_handler import (
 )
 from gridfm_datakit.utils.random_seed import _DEFAULT_SEED_POLICY, custom_seed
 from gridfm_datakit.utils.utils import Tee, write_parquet, write_ram_usage_distributed
+
+
+_ConfigInput = Union[str, os.PathLike, Dict[str, Any], NestedNamespace]
 
 
 def _split_range(start: int, stop: int, n_parts: int) -> List[Tuple[int, int]]:
@@ -129,35 +132,28 @@ def _collect_pool_results(
     return results
 
 
-def _setup_environment(
-    config: Union[str, Dict[str, Any], NestedNamespace],
-    *,
-    allow_checkpointing: bool = False,
-) -> Tuple[NestedNamespace, str, Dict[str, str], int]:
-    """Setup the environment for data generation.
+def _load_config(config: _ConfigInput) -> Dict[str, Any]:
+    """Load every supported configuration input into a plain dictionary.
 
     Args:
-        config: Configuration can be provided in three ways:
-            1. Path to a YAML config file (str)
-            2. Configuration dictionary (Dict)
-            3. NestedNamespace object (NestedNamespace)
-        allow_checkpointing: Whether the calling pipeline supports chunk recovery.
+        config: YAML path, dictionary, or nested namespace.
 
     Returns:
-        Tuple of (args, base_path, file_paths, seed)
+        Parsed configuration mapping. No schema validation is performed.
 
     Raises:
         TypeError: If config is not a path, dictionary, or NestedNamespace.
-        ValueError: If a static configuration is invalid.
+        ValueError: If a YAML document does not contain a mapping.
     """
-    if isinstance(config, str):
+    if isinstance(config, (str, os.PathLike)):
         with open(config, "r", encoding="utf-8") as f:
             config = yaml.safe_load(f)
     elif isinstance(config, NestedNamespace):
         config = config.to_dict()
     elif not isinstance(config, dict):
         raise TypeError(
-            "config must be a YAML path, a dictionary, or a NestedNamespace, "
+            "config must be a YAML path, a dictionary, or a NestedNamespace "
+            "(path types: str or os.PathLike), "
             f"got {type(config).__name__}",
         )
 
@@ -165,17 +161,36 @@ def _setup_environment(
         raise ValueError(
             f"Configuration must contain a YAML mapping, got {type(config).__name__}",
         )
+    return config
 
-    is_dynamic_config = bool(config.get("dynamic"))
-    if not is_dynamic_config:
-        config = validate_static_config(config)
+
+def _setup_environment(
+    config: _ConfigInput,
+    *,
+    allow_checkpointing: bool = False,
+) -> Tuple[NestedNamespace, str, Dict[str, str], int]:
+    """Validate static input and set up the generation environment.
+
+    Args:
+        config: YAML path, dictionary, or nested namespace.
+        allow_checkpointing: Whether the calling pipeline supports chunk recovery.
+
+    Returns:
+        Tuple of (args, base_path, file_paths, seed).
+
+    Raises:
+        TypeError: If config is not a supported input form.
+        ValueError: If a static configuration is invalid.
+    """
+    config = validate_static_config(_load_config(config))
     checkpointing = config.get("settings", {}).get("enable_checkpointing", False)
-    if checkpointing and (is_dynamic_config or not allow_checkpointing):
+    if checkpointing and not allow_checkpointing:
         raise ValueError(
             "enable_checkpointing is supported only by static generate_power_flow_data_distributed",
         )
-    if config.get("settings", {}).get("scenario_timeout_sec") is not None and (
-        is_dynamic_config or not allow_checkpointing
+    if (
+        config.get("settings", {}).get("scenario_timeout_sec") is not None
+        and not allow_checkpointing
     ):
         raise ValueError(
             "scenario_timeout_sec is supported only by static generate_power_flow_data_distributed",
@@ -189,15 +204,23 @@ def _setup_environment(
     if checkpoint is not None:
         config["settings"]["seed"] = checkpoint.state.seed
         config = validate_static_config(config)
-    args = NestedNamespace(**config)
+    return _setup_generation_environment(
+        NestedNamespace(**config),
+        checkpointing=checkpointing,
+        check_existing_checkpoint=False,
+    )
 
-    # Dynamic configs share setup but retain their own configuration validator.
-    if is_dynamic_config:
-        args.settings.coinhsl = NestedNamespace(
-            **CoinHSLConfig.model_validate(
-                config.get("settings", {}).get("coinhsl", {}),
-            ).model_dump(),
-        )
+
+def _setup_generation_environment(
+    args: NestedNamespace,
+    *,
+    checkpointing: bool = False,
+    check_existing_checkpoint: bool = True,
+) -> Tuple[NestedNamespace, str, Dict[str, str], int]:
+    """Create output paths and logs for an already validated configuration."""
+    if check_existing_checkpoint:
+        base_path = os.path.join(args.settings.data_dir, args.network.name, "raw")
+        GenerationCheckpoint.load(Path(base_path), args.to_dict())
 
     # Set global seed if provided, otherwise generate a unique seed for this generation
     if (
@@ -217,37 +240,7 @@ def _setup_environment(
     if checkpointing:
         args.settings.seed = seed
 
-    # Dynamic generation retains its dedicated validator for now. Static
-    # configurations receive these defaults from the Pydantic schema above.
-    if is_dynamic_config:
-        reader = getattr(args.network, "reader", "native")
-        if reader not in ("native", "powsybl"):
-            raise ValueError(
-                f"network.reader must be 'native' or 'powsybl', got {reader!r}",
-            )
-        args.network.reader = reader
-
-        # pf_solver controls which engine solves the power flow in PF mode.
-        # 'powsybl' requires network.reader 'powsybl'. OPF is always solved
-        # by PowerModels, so this value is only stored in OPF mode.
-        pf_solver = getattr(args.settings, "pf_solver", "powermodel")
-        if pf_solver not in ("powermodel", "powsybl", "lightsim2grid"):
-            raise ValueError(
-                "settings.pf_solver must be 'powermodel', 'powsybl' or 'lightsim2grid', "
-                f"got {pf_solver!r}",
-            )
-        args.settings.pf_solver = pf_solver
-
-        opf_formulation = getattr(args.settings, "opf_formulation", "polar")
-        if opf_formulation not in ("polar", "rectangular"):
-            raise ValueError(
-                "settings.opf_formulation must be 'polar' or 'rectangular', "
-                f"got {opf_formulation!r}",
-            )
-        args.settings.opf_formulation = opf_formulation
-
-    # Static configs are checked by the schema. This still has to run for both
-    # paths: the schema cannot tell whether the package is installed, and the
+    # The schema cannot tell whether the optional package is installed, and the
     # check must happen before an existing output directory is removed.
     if args.settings.pf_solver == "lightsim2grid":
         lightsim2grid.check_lightsim2grid_available()
@@ -358,7 +351,7 @@ def _prepare_network_and_scenarios(
         Tuple of (network, scenarios)
     """
     meta = {}
-    reader = args.network.reader  # already validated in _setup_environment
+    reader = args.network.reader
 
     if args.network.source == "pglib":
         if reader == "powsybl":
