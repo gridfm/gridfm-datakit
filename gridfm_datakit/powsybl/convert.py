@@ -179,6 +179,8 @@ def update_powsybl(
         The pypowsybl network to update (mutated in-place).
     gfm_net:
         The gridfm_datakit Network whose values are written into *pp_net*.
+        The load of a bus is split across its pypowsybl loads in their
+        current proportions.
     mapping_p2g:
         Pre-computed pypowsybl-to-gridfm index maps.  Must have been built
         from the base network that *gfm_net* descends from (perturbations
@@ -201,8 +203,12 @@ def update_powsybl(
     folded = folded.reshape(-1, 2)
     pp_net.update_loads(
         id=load_id,
-        p0=(gfm_net.buses[gfm_bus_idx, PD] + folded[:, 0]).tolist(),
-        q0=(gfm_net.buses[gfm_bus_idx, QD] + folded[:, 1]).tolist(),
+        p0=(
+            (gfm_net.buses[gfm_bus_idx, PD] + folded[:, 0]) * _bus_shares(loads, "p0")
+        ).tolist(),
+        q0=(
+            (gfm_net.buses[gfm_bus_idx, QD] + folded[:, 1]) * _bus_shares(loads, "q0")
+        ).tolist(),
     )
 
     pp_net.per_unit = True
@@ -247,6 +253,19 @@ def update_powsybl(
         )
 
     pp_net.per_unit = initial_per_unit_status
+
+
+def _bus_shares(loads, column: str) -> np.ndarray:
+    """Return each load's share of its bus total of *column*.
+
+    Loads split equally a bus whose total is zero.
+    """
+    by_bus = loads.groupby("bus_id")[column]
+    total = by_bus.transform("sum").to_numpy()
+    count = by_bus.transform("size").to_numpy()
+    value = loads[column].to_numpy()
+    nonzero = total != 0
+    return np.where(nonzero, value / np.where(nonzero, total, 1.0), 1.0 / count)
 
 
 def from_powsybl(
