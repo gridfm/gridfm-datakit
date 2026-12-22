@@ -78,10 +78,10 @@ def create_config() -> Dict[str, Any]:
             "type": str(perturbation_type.value),
             "elements": [str(e) for e in elements.value],
         },
-        "generation_perturbation": {
-            "type": gen_perturbation_type.value,
-            "sigma": gen_sigma.value,
-        },
+        "generation_perturbation": _generation_perturbation_config(
+            gen_perturbation_type.value,
+            gen_sigma.value,
+        ),
         "admittance_perturbation": {
             "type": admittance_perturbation_type.value,
             "sigma": admittance_sigma.value,
@@ -105,6 +105,28 @@ def create_config() -> Dict[str, Any]:
     )
     if probabilities is not None:
         config["topology_perturbation"]["outage_count_probabilities"] = probabilities
+    return config
+
+
+def _generation_perturbation_config(
+    perturbation_type: str,
+    sigma: float,
+) -> dict[str, Any]:
+    """Build the generation perturbation section of the config.
+
+    Only ``cost_perturbation`` reads ``sigma``: ``cost_permutation`` and ``none``
+    ignore it, so it is written only for ``cost_perturbation``.
+
+    Args:
+        perturbation_type: The selected generation perturbation type.
+        sigma: The value of the generation sigma slider.
+
+    Returns:
+        The ``generation_perturbation`` section of the config.
+    """
+    config: dict[str, Any] = {"type": perturbation_type}
+    if perturbation_type == "cost_perturbation":
+        config["sigma"] = sigma
     return config
 
 
