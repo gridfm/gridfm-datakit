@@ -207,6 +207,35 @@ def test_worker_failures_are_not_silently_skipped(tmp_path: Path, failure: str) 
     )
 
 
+def test_error_event_clears_deadline_until_result_is_collected() -> None:
+    """A delayed pool result should still propagate the original worker error."""
+    queue = Queue()
+    started = time.monotonic() - 10
+    queue.put(("start", 123, 7, started))
+    queue.put(("error", 123, 7, started + 0.1))
+    error = ValueError("solver failed")
+    result = Mock()
+    result.ready.side_effect = [False, True]
+    result.get.return_value = (7, 1, error, "worker traceback", None)
+    pool = Mock()
+    pool._pool = []
+    pool.apply_async.return_value = result
+    bar = Mock()
+
+    with pytest.raises(RuntimeError, match="solver failed") as caught:
+        _collect_timed_results(
+            pool,
+            [(7, np.zeros((1, 1, 2)))],
+            queue,
+            bar,
+            1.0,
+            Mock(),
+        )
+
+    assert caught.value.__cause__ is error
+    bar.update.assert_not_called()
+
+
 def test_done_events_are_drained_before_deadline_checks() -> None:
     """A completed scenario is not timed out because its event waited in the queue."""
     queue = Queue()

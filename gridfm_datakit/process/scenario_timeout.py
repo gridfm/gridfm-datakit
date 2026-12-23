@@ -89,9 +89,9 @@ def _collect_timed_results(
             completed += 1
             progress_bar.update(1)
         elif kind == "error":
-            raise RuntimeError(
-                f"Scenario worker pid={pid} failed at load scenario {index}; see error.log",
-            )
+            # Wait for the pool result before raising so shutdown doesn't
+            # interrupt the worker while it sends the exception.
+            active.pop(pid, None)
         else:
             raise RuntimeError(f"Unknown scenario progress event: {event!r}")
 
