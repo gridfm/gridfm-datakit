@@ -7,6 +7,7 @@ import os
 
 import tempfile
 import yaml
+import numpy as np
 import pandas as pd
 from gridfm_datakit.network import Network
 from gridfm_datakit.utils.param_handler import NestedNamespace
@@ -89,6 +90,38 @@ def test_prepare_network_and_scenarios(conf):
 
     assert isinstance(net, Network), "Network should be a Network object"
     assert len(scenarios) > 0, "There should be at least one scenario"
+
+
+def test_prepare_reads_scenarios_from_file(conf, monkeypatch):
+    """With read_scenarios_from_file, the saved scenarios are reused, not regenerated.
+
+    Generate once so the scenarios parquet exists, then make the load generator
+    raise and re-read from the file. The returned array must match the first run
+    and the generator must never be called.
+    """
+    import gridfm_datakit.generate as generate
+
+    args, base_path, file_paths, seed = _setup_environment(conf)
+    net, scenarios, _ = _prepare_network_and_scenarios(args, file_paths, seed)
+    assert os.path.exists(file_paths["scenarios"]), "scenarios file should be written"
+
+    def fail_generator(*_args, **_kwargs):
+        raise AssertionError(
+            "load generator must not run when scenarios are read from file",
+        )
+
+    monkeypatch.setattr(generate, "get_load_scenario_generator", fail_generator)
+
+    net2, scenarios2, _ = _prepare_network_and_scenarios(
+        args,
+        file_paths,
+        seed,
+        read_scenarios_from_file=True,
+    )
+
+    assert isinstance(net2, Network), "Network should still be loaded"
+    assert scenarios2.shape == scenarios.shape
+    assert np.allclose(scenarios2, scenarios), "reloaded scenarios must match first run"
 
 
 def test_fail_prepare_network_and_scenarios():

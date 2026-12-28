@@ -76,13 +76,23 @@ def test_checkpoint_resume_matches_uninterrupted(
     monkeypatch.setattr(generate, "_save_generated_data", save)
     resumed_config["settings"].update(
         overwrite=False,
+        read_scenarios_from_file=True,
         process_backend=(
             "multiprocessing_pool"
             if process_backend == "process_pool_executor"
             else "process_pool_executor"
         ),
     )
+    # The resume starts from an uncommitted chunk (next_chunk > 0), so the
+    # scenarios must be read back from disk rather than regenerated.
+    generator_mock = Mock(
+        side_effect=AssertionError(
+            "partial resume must not regenerate load scenarios",
+        ),
+    )
+    monkeypatch.setattr(generate, "get_load_scenario_generator", generator_mock)
     actual = generate.generate_power_flow_data_distributed(resumed_config)
+    generator_mock.assert_not_called()
     assert all(not (raw / name).exists() for name in uncommitted)
     for dataset, keys in {
         "bus_data": ["scenario", "bus"],

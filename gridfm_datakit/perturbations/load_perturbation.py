@@ -109,6 +109,47 @@ def load_scenarios_to_df(scenarios: np.ndarray) -> pd.DataFrame:
     return df
 
 
+def scenarios_df_to_array(df: pd.DataFrame) -> np.ndarray:
+    """Converts a load scenarios DataFrame back to a 3D numpy array.
+
+    This is the inverse of :func:`load_scenarios_to_df`. Rows are ordered by
+    ``load_scenario`` then ``load`` and reshaped into a
+    ``(n_loads, n_scenarios, 2)`` array whose last axis holds ``p_mw`` and
+    ``q_mvar``.
+
+    Args:
+        df: DataFrame with columns: load_scenario, load, p_mw, q_mvar.
+
+    Returns:
+        numpy.ndarray: Array of shape (n_loads, n_scenarios, 2) containing
+        p_mw and q_mvar values.
+
+    Raises:
+        ValueError: If the rows do not form a complete
+            ``n_loads x n_scenarios`` grid.
+    """
+    ordered = df.sort_values(["load_scenario", "load"], kind="stable")
+    n_loads = ordered["load"].nunique()
+    n_scenarios = ordered["load_scenario"].nunique()
+
+    # A complete grid has exactly one row for every (load_scenario, load) pair,
+    # so the row count must match and no pair may repeat. This catches missing
+    # or duplicated rows that a plain reshape would silently scramble.
+    if (
+        n_loads == 0
+        or n_scenarios == 0
+        or len(ordered) != n_loads * n_scenarios
+        or ordered.duplicated(subset=["load_scenario", "load"]).any()
+    ):
+        raise ValueError(
+            "scenarios DataFrame is not a complete "
+            f"{n_loads} x {n_scenarios} (load x scenario) grid",
+        )
+
+    values = ordered[["p_mw", "q_mvar"]].to_numpy()
+    return values.reshape((n_scenarios, n_loads, 2)).transpose(1, 0, 2)
+
+
 def plot_load_scenarios_combined(df: pd.DataFrame, output_file: str) -> None:
     """Generates a combined plot of active and reactive power load scenarios.
 
