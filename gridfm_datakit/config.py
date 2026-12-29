@@ -341,6 +341,7 @@ class _StaticSettingsConfig(_ConfigModel):
         "process_pool_executor"
     )
     enable_checkpointing: bool = False
+    read_scenarios_from_file: bool = False
     scenario_timeout_sec: Optional[_PositiveFloat] = None
     data_dir: _NonEmptyString
     large_chunk_size: _PositiveInt = 1_000

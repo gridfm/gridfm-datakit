@@ -3,10 +3,16 @@ Tests for load perturbation no-op conditions for aggregated profile generator.
 """
 
 import numpy as np
+import pandas as pd
+import pytest
 import tempfile
 import os
 from gridfm_datakit.network import load_net_from_pglib
-from gridfm_datakit.perturbations.load_perturbation import LoadScenariosFromAggProfile
+from gridfm_datakit.perturbations.load_perturbation import (
+    LoadScenariosFromAggProfile,
+    load_scenarios_to_df,
+    scenarios_df_to_array,
+)
 
 
 def test_agg_load_no_variation_when_sigma_and_range_zero_change_q_true():
@@ -66,3 +72,39 @@ def test_agg_load_no_variation_when_sigma_and_range_zero_change_q_false():
         # q must equal base across all scenarios
         for s in range(scenarios.shape[1]):
             assert np.allclose(scenarios[:, s, 1], q_base)
+
+
+def test_scenarios_df_to_array_roundtrip():
+    """scenarios_df_to_array is the exact inverse of load_scenarios_to_df."""
+    rng = np.random.default_rng(0)
+    n_loads, n_scenarios = 4, 6
+    scenarios = rng.random((n_loads, n_scenarios, 2))
+
+    df = load_scenarios_to_df(scenarios)
+    restored = scenarios_df_to_array(df)
+
+    assert restored.shape == scenarios.shape
+    assert np.allclose(restored, scenarios)
+
+
+def test_scenarios_df_to_array_rejects_incomplete_grid():
+    """A DataFrame that is not a complete load x scenario grid must raise."""
+    n_loads, n_scenarios = 3, 4
+    scenarios = np.arange(n_loads * n_scenarios * 2, dtype=float).reshape(
+        (n_loads, n_scenarios, 2),
+    )
+    df = load_scenarios_to_df(scenarios)
+
+    # Missing one (load, scenario) pair: too few rows.
+    missing = df.drop(index=df.index[0])
+    with pytest.raises(ValueError, match="not a complete"):
+        scenarios_df_to_array(missing)
+
+    # Duplicate one pair while dropping another: same row count, not a grid.
+    duplicated = pd.concat(
+        [df.drop(index=df.index[-1]), df.iloc[[0]]],
+        ignore_index=True,
+    )
+    assert len(duplicated) == n_loads * n_scenarios
+    with pytest.raises(ValueError, match="not a complete"):
+        scenarios_df_to_array(duplicated)

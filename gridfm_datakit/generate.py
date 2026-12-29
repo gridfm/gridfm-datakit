@@ -13,6 +13,7 @@ from datetime import datetime
 from typing import Any, Dict, List, Optional, Tuple, Union
 
 import numpy as np
+import pandas as pd
 import yaml
 from tqdm import tqdm
 
@@ -30,6 +31,7 @@ from gridfm_datakit.network import (
 from gridfm_datakit.perturbations.load_perturbation import (
     load_scenarios_to_df,
     plot_load_scenarios_combined,
+    scenarios_df_to_array,
 )
 from gridfm_datakit.process.process_network import (
     _initialize_scenario_worker,
@@ -346,6 +348,7 @@ def _prepare_network_and_scenarios(
     args: NestedNamespace,
     file_paths: Dict[str, str],
     seed: int,
+    read_scenarios_from_file: bool = False,
 ) -> Tuple[Network, np.ndarray, Dict[str, Any]]:
     """Prepare the network and generate load scenarios.
 
@@ -353,9 +356,12 @@ def _prepare_network_and_scenarios(
         args: Configuration object
         file_paths: Dictionary of file paths
         seed: Global random seed for reproducibility.
+        read_scenarios_from_file: When true and the scenarios parquet already
+            exists, load it instead of regenerating. Used to resume a partially
+            completed checkpointed run without regenerating load scenarios.
 
     Returns:
-        Tuple of (network, scenarios)
+        Tuple of (network, scenarios, meta)
     """
     meta = {}
     reader = args.network.reader  # already validated in _setup_environment
@@ -387,22 +393,36 @@ def _prepare_network_and_scenarios(
             f"network.source must be 'pglib' or 'file', got {args.network.source!r}",
         )
 
-    # Generate load scenarios
-    load_scenario_generator = get_load_scenario_generator(args.load)
-    scenarios = load_scenario_generator(
-        net,
-        args.load.scenarios,
-        file_paths["scenarios_log"],
-        max_iter=args.settings.max_iter,
-        seed=seed,
-        coinhsl=args.settings.coinhsl.to_dict(),
-    )
-    scenarios_df = load_scenarios_to_df(scenarios)
-    write_parquet(scenarios_df, file_paths["scenarios"])
-    if net.buses.shape[0] <= 100:
-        plot_load_scenarios_combined(scenarios_df, file_paths["scenarios_plot"])
+    if read_scenarios_from_file and os.path.exists(file_paths["scenarios"]):
+        # Resume a partially completed run: reuse the scenarios saved by the
+        # interrupted run instead of regenerating (and re-solving) them.
+        print(f"Reading existing load scenarios from {file_paths['scenarios']}")
+        scenarios = scenarios_df_to_array(pd.read_parquet(file_paths["scenarios"]))
+        if scenarios.shape[1] != args.load.scenarios:
+            raise ValueError(
+                "read_scenarios_from_file found "
+                f"{scenarios.shape[1]} scenarios in {file_paths['scenarios']}, "
+                f"but the configuration expects {args.load.scenarios}",
+            )
     else:
-        print("Skipping plot of scenarios for large networks (number of buses > 100)")
+        # Generate load scenarios
+        load_scenario_generator = get_load_scenario_generator(args.load)
+        scenarios = load_scenario_generator(
+            net,
+            args.load.scenarios,
+            file_paths["scenarios_log"],
+            max_iter=args.settings.max_iter,
+            seed=seed,
+            coinhsl=args.settings.coinhsl.to_dict(),
+        )
+        scenarios_df = load_scenarios_to_df(scenarios)
+        write_parquet(scenarios_df, file_paths["scenarios"])
+        if net.buses.shape[0] <= 100:
+            plot_load_scenarios_combined(scenarios_df, file_paths["scenarios_plot"])
+        else:
+            print(
+                "Skipping plot of scenarios for large networks (number of buses > 100)",
+            )
 
     return net, scenarios, meta
 
@@ -659,7 +679,16 @@ def generate_power_flow_data_distributed(
             return file_paths
 
     # Prepare network and scenarios
-    net, scenarios, meta = _prepare_network_and_scenarios(args, file_paths, seed)
+    net, scenarios, meta = _prepare_network_and_scenarios(
+        args,
+        file_paths,
+        seed,
+        read_scenarios_from_file=(
+            args.settings.read_scenarios_from_file
+            and checkpoint is not None
+            and checkpoint.state.next_chunk > 0
+        ),
+    )
 
     # Initialize topology generator
     topology_generator = initialize_topology_generator(args.topology_perturbation, net)

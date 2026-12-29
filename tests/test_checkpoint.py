@@ -13,7 +13,7 @@ from pandas.testing import assert_frame_equal
 import pytest
 import yaml
 
-from gridfm_datakit.checkpoint import GenerationCheckpoint
+from gridfm_datakit.checkpoint import GenerationCheckpoint, _resume_config
 from gridfm_datakit.generate import _setup_environment
 from gridfm_datakit.process import process_network
 from gridfm_datakit.utils.utils import write_parquet
@@ -306,3 +306,23 @@ def test_corrupt_checkpoint_preserves_files(config: dict, corruption: str) -> No
     with pytest.raises(ValueError):
         _setup_environment(config, allow_checkpointing=True)
     assert (Path(root) / "checkpoint.json").exists()
+
+def test_resume_config_ignores_operational_settings() -> None:
+    """Operational settings may change on resume without invalidating it."""
+    config = {
+        "settings": {
+            "overwrite": True,
+            "data_dir": "/tmp/output",
+            "enable_solver_logs": True,
+            "process_backend": "process_pool_executor",
+            "read_scenarios_from_file": True,
+            "seed": None,
+            "num_processes": 2,
+        },
+        "network": {"name": "case24_ieee_rts"},
+    }
+
+    result = _resume_config(config, seed=7)
+
+    assert result["settings"] == {"seed": 7, "num_processes": 2}
+    assert config["settings"]["read_scenarios_from_file"] is True
