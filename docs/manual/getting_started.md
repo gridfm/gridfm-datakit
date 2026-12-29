@@ -130,13 +130,15 @@ Set `settings.enable_checkpointing: true`. Resume with `settings.overwrite: fals
 completed chunks and the saved seed are reused.
 See [Checkpoint and resume](../components/checkpoint.md).
 
-When resuming a partially completed RUN, the load scenarios saved by the first
-attempt (`scenarios_{generator}.parquet`) are reused instead of being
-regenerated. Set `settings.read_scenarios_from_file: true` to make this explicit;
-it only takes effect for a checkpointed run that has already committed at least
-one chunk, and the file must exist with the same number of scenarios as
-`load.scenarios`. The load generator is not called on resume, so expensive
-scenario generation (e.g. the OPF-based `agg_load_profile`) is skipped.
+When resuming a partially completed RUN, set
+`settings.read_scenarios_from_file: true` to reuse the load scenarios saved by
+the first attempt (`scenarios_{generator}.parquet`) instead of regenerating
+them. It only takes effect for a checkpointed run that has already committed at
+least one chunk. If the file is missing, the normal generation path runs and
+writes a new one; if it exists, it must contain the same number of scenarios as
+`load.scenarios`. When the file is reused, the load generator is not called, so
+expensive scenario generation (e.g. the OPF-based `agg_load_profile`) is
+skipped.
 
 ```yaml
 settings:

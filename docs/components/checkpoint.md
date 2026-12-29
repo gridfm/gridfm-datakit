@@ -23,8 +23,8 @@ that count is restored, allowing an interrupted chunk save to be retried without
 duplicate samples. Missing or truncated committed files cause an error.
 
 All validated configuration settings must match except `overwrite`, `data_dir`,
-`enable_solver_logs`, and `process_backend`, with the seed handled as described
-below. In particular, keep the same scenario count, worker count, chunk size,
+`enable_solver_logs`, `read_scenarios_from_file`, and `process_backend`, with the
+seed handled as described below. In particular, keep the same scenario count, worker count, chunk size,
 network, perturbations, solver settings, and `scenario_timeout_sec`.
 An explicit seed must match the saved seed; `seed: null` uses the saved one.
 You may change solver logging or move the complete output
